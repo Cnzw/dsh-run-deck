@@ -223,13 +223,13 @@ await (async () => {
     assert.deepEqual([...exported.inject].sort(), ['locale', 'slots']);
   });
 
-  await check('浮动条的组件都在（含新建/管理面板、失败原因面板与输出悬浮卡）', () => {
-    for (const name of ['FloatingBar', 'FloatingBarHost', 'AddPanel', 'ManagePanel', 'SettingsPanel', 'ErrorPanel', 'RunPreviewCard']) {
+    await check('工具栏入口的组件都在（含新建/管理/编辑/设置面板与失败原因面板）', () => {
+    for (const name of ['RunDeckLauncher', 'FloatingBarHost', 'AddPanel', 'EditPanel', 'ManagePanel', 'SettingsPanel', 'ErrorPanel']) {
       assert.equal(typeof x[name], 'function', `${name} 不是函数`);
     }
   });
 
-  await check('＋＝只负责新建、☰＝管理（排序 + 收起 + 删除）', () => {
+await check('＋＝只负责新建、☰＝管理（排序 + 收起 + 删除）', () => {
     for (const key of ['createTitle', 'createHelp', 'helpToggle', 'manageTitle', 'deleteEntry', 'deleteConfirm', 'deleteCancel']) {
       assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
       assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
@@ -299,19 +299,17 @@ await (async () => {
     }
   });
 
-  await check('0 个条目时 ☰ 管理仍能打开：按钮不禁用，面板给出空状态说明', () => {
+    await check('0 个条目时：触发钮仍在（入口不会消失），管理面板给出空状态说明', () => {
     const plugin = loadPlugin();
     const internals = plugin.exported.internals;
     const runtime = { t: (key) => internals.ZH[key] ?? key };
-    /** FloatingBar / ManagePanel 渲染需要的那组 props（不会被触发的回调给空实现）。 */
+    /** RunDeckLauncher / ManagePanel 渲染需要的那组 props（不会被触发的回调给空实现）。 */
     const props = {
       buttons: [],
       runs: [],
-      density: 'full',
       runtime,
       busy: null,
       actions: { onRun: async () => ({ ok: true }), onStop: async () => ({ ok: true }) },
-      onSetDensity: () => {},
       outputFont: x.OUTPUT_FONT_DEFAULT,
       onOutputFont: () => {},
       onOpenAdd: () => {},
@@ -319,24 +317,21 @@ await (async () => {
       onOpenEdit: () => {},
       onOpenSettings: () => {},
       onOpenError: () => {},
-      onOpenOverflow: () => {},
       openPanel: 'none',
       editingEntry: null,
       onClosePanel: () => {},
       entries: [],
       projectRoot: 'D:/p',
       warnings: [],
-      capabilities: { subprocess: true },
-      hostVersion: '0.0.0',
-      configSource: 'test',
       onReorder: async () => {},
       onPin: async () => {},
       onCreateTask: async () => ({ ok: true, entry: 'x' }),
       onDeleteTask: async () => ({ ok: true }),
       onUpdateTask: async () => ({ ok: true, entry: 'x' }),
       lastError: null,
-      pinnedEntry: null,
-      onTogglePin: () => {},
+      inputPrompt: null,
+      onRunWithInputs: async () => ({ ok: true }),
+      autoReveal: null,
     };
 
     /** 摊平 JSX 对象树，逐节点判断（假 React 不渲染，只产出普通对象）。 */
@@ -351,13 +346,13 @@ await (async () => {
       walk(node.children, visit);
     };
 
-    // ☰ 按钮：0 个条目时不能再是 disabled（否则点了没反应，用户分不清是空还是坏了）。
-    let manage = null;
-    walk(internals.FloatingBar(props), (node) => {
-      if (node.type === 'button' && node.props?.onClick === props.onOpenManage) manage = node;
+    // 入口永远在：0 个条目也要画出触发钮（早先"没有按钮就整条不画"，连 + 都没了）。
+    let trigger = null;
+    walk(internals.RunDeckLauncher(props), (node) => {
+      if (node.type === 'button' && node.props?.className === '__ru_trigger') trigger = node;
     });
-    assert.ok(manage !== null, '没有找到 ☰ 管理按钮');
-    assert.notEqual(manage.props.disabled, true, '0 个条目时 ☰ 被禁用了，管理面板打不开');
+    assert.ok(trigger !== null, '没有找到触发钮');
+    assert.notEqual(trigger.props.disabled, true, '0 个条目时触发钮被禁用了，入口打不开');
 
     // 面板打开后不是一片空白：要说明"这个目录还没有启动项"。
     const texts = [];
@@ -478,66 +473,40 @@ await (async () => {
     assert.equal(x.OUTPUT_CARD_BASE_HEIGHT, 250);
   });
 
-  await check('三档密度的字号与图标一致：密度只紧盒子，不缩字、不缩图标', () => {
+    await check('工具栏入口：触发钮与弹层样式都在（密度这个维度已经不存在）', () => {
     const css = String(x.CSS ?? '');
-    /** 按选择器取一条规则的原文（选择器里的正则元字符全部转义）。 */
     const rule = (selector) =>
       new RegExp(`(${selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')})\\{[^}]*\\}`, 'u').exec(css)?.[0] ??
       '';
-    // 字号与图标尺寸只在这条上定义一次：三档密度共用
-    const barRule = rule('.__ru_bar');
-    assert.match(barRule, /--ru-btn-font:13px/u, `条上没有定义胶囊字号变量（${barRule}）`);
-    assert.match(barRule, /--ru-btn-icon:16px/u, '条上没有定义图标尺寸变量');
-    assert.match(rule('.__ru_btn'), /font-size:var\(--ru-btn-font/u, '胶囊字号没走 --ru-btn-font');
-    // 图标塞在定尺方框里：emoji 本身宽窄不一，不套框就会带着胶囊一起抖
-    const iconRule = rule('.__ru_btnIcon');
-    assert.match(iconRule, /width:var\(--ru-btn-icon/u, '图标没有定尺宽度');
-    assert.match(iconRule, /height:var\(--ru-btn-icon/u, '图标没有定尺高度');
-    // 紧凑档：只改高度/内边距/间距 —— **出现 font-size 就是"换档字号变小"回潮**
-    const compactBtn = rule('.__ru_bar[data-density="compact"] .__ru_grow .__ru_btn');
-    assert.ok(compactBtn.length > 0, '紧凑档的胶囊规则不见了');
-    assert.match(compactBtn, /height:22px/u, '紧凑档没有收紧胶囊高度');
-    assert.doesNotMatch(compactBtn, /font-size/u, '紧凑档又去改字号了：三档的字必须一样大');
-    // 仅图标档：没有文字后胶囊要收成正圆，不能是横向扁条
-    const iconOnly = rule('.__ru_bar[data-density="icon"] .__ru_grow .__ru_btn[data-icon-only="true"]');
-    assert.ok(iconOnly.length > 0, '仅图标档缺少方形胶囊的规则');
-    assert.match(iconOnly, /min-width:26px/u, '仅图标档的胶囊没有最小宽度（会缩成扁条）');
+    // 触发钮与「工具 / 技能」同款：28 高、13px 字、间距 4
+    assert.match(rule('.__ru_trigger'), /height:28px/u, '触发钮不是工具栏同款高度');
+    assert.match(rule('.__ru_trigger'), /font-size:13px/u, '触发钮字号与工具栏不一致');
+    // 弹层挂 body、固定定位：输入框卡片会把固定层裁掉
+    assert.match(rule('.__ru_sheet'), /position:fixed/u, '弹层没有用固定定位');
+    assert.match(rule('.__ru_sheet'), /z-index:1000/u, '弹层没有抬到浮层之上');
+    assert.ok(css.includes('.__ru_entry'), '缺竖排条目样式');
+    assert.ok(css.includes('.__ru_outputBlock'), '缺行内输出块样式');
+    assert.equal(css.includes('data-density'), false, 'CSS 里还留着按钮密度规则');
   });
 
-  await check('密度只管内容区：左侧模式钮与右侧 ☰/+/⚙ 在三档里尺寸与位置都不变', () => {
+  await check('旧的按钮条形态已经拆干净（没有 __ru_bar / __ru_grow / __ru_tail）', () => {
     const css = String(x.CSS ?? '');
-    // 密度规则一律挂在 .__ru_grow（内容区）下，**不许**有直接命中整条所有胶囊的写法。
-    // 早先 `.__ru_bar[data-density="compact"] .__ru_btn{...}` 会把尾部三个固定钮
-    // 一起缩到 22px、内边距 6px，"换个模式右边三个按钮也变了"。
-    const densityRules = css.match(/\.__ru_bar\[data-density="[a-z]+"\][^{]*\{[^}]*\}/gu) ?? [];
-    assert.ok(densityRules.length >= 2, `密度规则数量不对：${densityRules.length}`);
-    for (const ruleText of densityRules) {
-      assert.match(
-        ruleText,
-        /\.__ru_grow/u,
-        `密度规则不够具体，会连带改到固定钮：${ruleText}`,
-      );
-      assert.doesNotMatch(ruleText, /\.__ru_tail/u, `密度规则碰到了右侧固定钮：${ruleText}`);
+    for (const legacy of ['__ru_bar{', '__ru_grow{', '__ru_tail{', '__ru_emptyNote{']) {
+      assert.equal(css.includes(legacy), false, `CSS 里还留着旧按钮条的 ${legacy}`);
     }
-    // 条的 padding / gap 也由条自己定：密度只改内容区，控件因此落在同一位置。
-    assert.doesNotMatch(
-      css,
-      /\.__ru_bar\[data-density="[a-z]+"\]\{(?![^}]*\.__ru_grow)[^}]*padding/u,
-      '密度改到了条的内边距：固定钮的位置会跟着档位横移',
-    );
+    assert.equal(typeof x.RunDeckLauncher, 'function', 'RunDeckLauncher 不在 internals 上');
+    assert.equal(typeof x.ManagePanel, 'function', '面板组件应还在');
   });
 
   /* ── 交互级：管理面板的删除二次确认 ── */
 
   const zh = (key) => x.ZH[key] ?? key;
-  const baseBarProps = {
+    const baseBarProps = {
     buttons: [],
     runs: [],
-    density: 'full',
     runtime: { t: zh },
     busy: null,
     actions: { onRun: async () => ({ ok: true }), onStop: async () => ({ ok: true }) },
-    onSetDensity: () => {},
     outputFont: x.OUTPUT_FONT_DEFAULT,
     onOutputFont: () => {},
     onOpenAdd: () => {},
@@ -545,45 +514,40 @@ await (async () => {
     onOpenEdit: () => {},
     onOpenSettings: () => {},
     onOpenError: () => {},
-    onOpenOverflow: () => {},
     openPanel: 'none',
     editingEntry: null,
     onClosePanel: () => {},
     entries: [],
     projectRoot: 'D:/p',
     warnings: [],
-    capabilities: { subprocess: true },
-    hostVersion: '0.0.0',
-    configSource: 'test',
     onReorder: async () => {},
     onPin: async () => {},
     onCreateTask: async () => ({ ok: true, entry: 'x' }),
     onDeleteTask: async () => ({ ok: true }),
     onUpdateTask: async () => ({ ok: true, entry: 'x' }),
     lastError: null,
-    pinnedEntry: null,
-    onTogglePin: () => {},
+    inputPrompt: null,
+    onRunWithInputs: async () => ({ ok: true }),
+    autoReveal: null,
   };
 
-  await check('可运行项目的按钮三档都带图标框，仅图标档才标 data-icon-only', () => {
+  await check('触发钮：显示「运行配置 + 条目数」，点开之前不渲染弹层', () => {
     const buttons = [
       { entry: 'a/web', icon: 'eye', group: 'g', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Piscellum' },
     ];
-    for (const density of ['full', 'compact', 'icon']) {
-      const m = mountInteractions('FloatingBar', { ...baseBarProps, density, buttons });
-      const runBtn = m.buttonsIn(m.tree).find((node) => node.props?.['data-entry'] === 'a/web');
-      assert.ok(runBtn, `${density}：找不到可运行项目的按钮`);
-      assert.equal(
-        runBtn.props['data-icon-only'],
-        density === 'icon' ? 'true' : 'false',
-        `${density}：data-icon-only 不对（仅图标档才该是方形内边距）`,
-      );
-      const icons = m.inTree(runBtn, (node) =>
+    const m = mountInteractions('RunDeckLauncher', { ...baseBarProps, buttons });
+    const trigger = m.buttonsIn(m.tree).find(
+      (node) =>
         typeof node.props?.className === 'string' &&
-        node.props.className.split(/\s+/u).includes('__ru_btnIcon'),
-      );
-      assert.equal(icons.length, 1, `${density}：图标没有套 __ru_btnIcon 定尺框`);
-    }
+        node.props.className.split(/\s+/u).includes('__ru_trigger'),
+    );
+    assert.ok(trigger, '没有触发钮');
+    assert.ok(m.buttonText(trigger).includes(x.ZH.settingsNav), '触发钮上要有「运行配置」');
+    const count = m.inTree(trigger, (node) => node.props?.className === '__ru_triggerCount');
+    assert.equal(count.length, 1, '触发钮上要有条目数');
+    assert.equal(count[0].children[0], 1, '条目数应等于钉住的条目数');
+    const sheets = m.inTree(m.tree, (node) => node.props?.className === '__ru_sheet');
+    assert.equal(sheets.length, 0, '没点开之前不该有弹层');
   });
 
   await check('管理面板的删除有二次确认：直接删除不动手、取消回得来、确认只删那一条', async () => {
@@ -802,7 +766,7 @@ await (async () => {
     assert.ok(flat.includes('本工作区的任务'), '本工作区的 run 要在');
   });
 
-  await check('官方设置页那一条：默认密度 / 工作区 / 全部运行 / 全部告警 / 诊断都在', () => {
+    await check('官方设置页那一条：全部运行 / 全部告警 / 诊断都在（不再有默认密度选项）', () => {
     const state = {
       ok: true,
       pluginVersion: '9.9.9',
@@ -821,18 +785,13 @@ await (async () => {
       buttons: [],
       focused: null,
       focusedEntries: [],
-      layout: { buttons: {}, density: 'compact' },
+      layout: { buttons: {} },
       warnings: ['插件数据目录不可用：测试'],
       projectWarnings: [],
       capabilities: { subprocess: true, webServer: true, commands: true, settings: true, canOpenPath: false },
       now: 1,
     };
-    const chosen = [];
-    const tree = x.renderGlobalSettingsBody(state, { t: zh }, {
-      onChooseDensity: (next) => chosen.push(next),
-      busy: false,
-      error: null,
-    });
+    const tree = x.renderGlobalSettingsBody(state, { t: zh }, { busy: false, error: null });
     const toText = (node) => {
       const out = [];
       const walk = (value) => {
@@ -847,11 +806,10 @@ await (async () => {
     };
     const flat = toText(tree);
 
-    // 默认密度：当前档位是 compact，而且三颗选项都在
-    for (const key of ['densityFull', 'densityCompact', 'densityIcon']) {
-      assert.ok(flat.includes(x.ZH[key]), `缺密度选项 ${key}`);
+    // 按钮密度已经删掉：设置页不该再出现这个选项
+    for (const key of ['densityFull', 'densityCompact', 'densityIcon', 'settingsDefaultDensity']) {
+      assert.equal(flat.includes(x.ZH[key]), false, `设置页不该再有 ${key} 这一段`);
     }
-    assert.ok(flat.includes(x.ZH.settingsDefaultDensity), '要有「默认按钮密度」这一段');
 
     // 工作区列表**不要**：只读、不能点，侧边栏本来就列着工作区，
     // 跨工作区的运行记录也已经带着项目胶囊（用户问"这是做啥的"，结论是没必要）。
@@ -879,24 +837,9 @@ await (async () => {
     assert.ok(flat.includes(x.ZH.settingsSubprocess), '宿主能力要在');
     assert.ok(flat.includes('v9.9.9'), 'host 版本要在');
     assert.ok(flat.includes(`v${x.CLIENT_VERSION}`), 'client 版本要在');
-
-    // 点默认密度会回调（写的是全局缺省档，不带 projectRoot）
-    const buttons = [];
-    const collectButtons = (value) => {
-      if (value === null || value === undefined) return;
-      if (Array.isArray(value)) { value.forEach(collectButtons); return; }
-      if (typeof value !== 'object') return;
-      if (value.type === 'button') buttons.push(value);
-      collectButtons(value.children);
-    };
-    collectButtons(tree);
-    const iconOption = buttons.find((node) => node.children?.some?.((child) => child === x.ZH.densityIcon) || String(node.children).includes(x.ZH.densityIcon));
-    assert.ok(iconOption, '没找到「仅图标」那颗密度钮');
-    iconOption.props.onClick();
-    assert.deepEqual(chosen, ['icon'], '点密度钮要带着那一档回调');
   });
 
-  await check('官方设置页那一条：还没拿到数据时给「读取中」，不抛错', () => {
+await check('官方设置页那一条：还没拿到数据时给「读取中」，不抛错', () => {
     const m = mountInteractions('GlobalSettingsSection', { runtime: { t: zh } });
     // 假 React 的 useEffect 是空实现，所以这里看到的就是"首帧"状态
     const flat = m.buttonText({ children: m.tree.children });
@@ -987,7 +930,7 @@ await (async () => {
     assert.ok(texts.includes(x.ZH.editIdFixed), '改了 id 要说明外观会跟着搬');
   });
 
-  await check('编辑面板：保存与关闭在同一行（不许叠成两行）；提交钮文案是「保存」不是「编辑」', () => {
+    await check('编辑面板：底部只有保存（关闭/返回在弹层头部）；提交钮文案是「保存」不是「编辑」', () => {
     const entries = [
       {
         id: 'api',
@@ -1006,17 +949,7 @@ await (async () => {
       onUpdateTask: async () => ({ ok: true, entry: 'api' }),
       onClosePanel: () => {},
     });
-    // 找到同时含「保存」与「关闭」的那个 __ru_rowActions 容器
-    const actionRows = m.inTree(
-      m.tree,
-      (node) => node.props?.className === '__ru_rowActions',
-    );
-    const combined = actionRows.filter((row) => {
-      const labels = m.buttonsIn({ props: {}, children: [row] }).map((node) => m.buttonText(node));
-      return labels.includes(x.ZH.editSave) && labels.includes(x.ZH.addClose);
-    });
-    assert.equal(combined.length, 1, '保存与关闭必须落在同一个按钮行里');
-    // 全树只有一颗「保存」、一颗「关闭」——多出来的都是叠行的残留
+    // 面板内部只剩表单自己的主动作：一屏只有一个关闭出口（在弹层头部）
     assert.equal(
       m.buttonsIn(m.tree).filter((node) => m.buttonText(node) === x.ZH.editSave).length,
       1,
@@ -1024,8 +957,8 @@ await (async () => {
     );
     assert.equal(
       m.buttonsIn(m.tree).filter((node) => m.buttonText(node) === x.ZH.addClose).length,
-      1,
-      '「关闭」只能有一颗',
+      0,
+      '底部不该再有「关闭」（关闭在弹层头部）',
     );
     // 文案不能再叫「编辑」：那是管理面板每行入口的名字，同屏两处同名会误导
     assert.equal(
@@ -1035,7 +968,7 @@ await (async () => {
     );
   });
 
-  await check('编辑面板：坏输入不提交（host 校验报错原样显示）、onReady 下拉不含自己', async () => {
+await check('编辑面板：坏输入不提交（host 校验报错原样显示）、onReady 下拉不含自己', async () => {
     const entries = [
       {
         id: 'api',
@@ -1316,55 +1249,18 @@ await (async () => {
     );
   });
 
-  /* ── 交互级：浮动条悬停接线 ── */
+  /* ── 输出：条目行内展开（旧的悬停浮卡/图钉不再接线） ── */
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  await check('浮动条悬停接线：活动按钮悬停出卡、图钉回调带上条目、拿开过了缓冲就收卡', async () => {
-    const buttons = [
-      { entry: 'piscellum/launch', icon: 'play', group: '运行', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Piscellum', active: true, status: 'running' },
-      { entry: 'piscellum/client', icon: 'desktop', group: '运行', order: 20, projectRoot: 'D:/p', entryLabel: '只启动客户端', active: true, status: 'running' },
-    ];
-    const runs = [
-      { runId: 'r1', entryId: 'piscellum/launch', projectRoot: 'D:/p', label: '启动 Piscellum', status: 'running', tail: ['[启动] ready http://x'] },
-      { runId: 'r2', entryId: 'piscellum/client', projectRoot: 'D:/p', label: '只启动客户端', status: 'running', tail: ['client up'] },
-    ];
-    const toggled = [];
-    const props = {
-      ...baseBarProps,
-      buttons,
-      runs,
-      pinnedEntry: null,
-      onTogglePin: (entry) => toggled.push(entry),
-    };
-    const m = mountInteractions('FloatingBar', props);
-    const cards = () => m.cardsIn(m.tree, m.internals.RunPreviewCard);
-    assert.equal(cards().length, 0, '没悬停时不该出卡');
-
-    // 悬停在第一条活动按钮上：卡出现，卡里就是它的 run
-    const hoverBtn = m.buttonsIn(m.tree).find((node) => typeof node.props.onMouseEnter === 'function');
-    assert.ok(hoverBtn, '活动按钮应有悬停接线');
-    hoverBtn.props.onMouseEnter({ currentTarget: { offsetLeft: 42 } });
-    m.flush();
-    assert.equal(cards().length, 1, `悬停要出卡：${cards().length}`);
-    assert.equal(cards()[0].props.run.label, '启动 Piscellum', '卡里带的是这条 run');
-    // 字号是壳的偏好，条负责把它接到卡上（卡头的 A−/A+ 才能真的改到字号）
-    assert.equal(cards()[0].props.font, x.OUTPUT_FONT_DEFAULT, '条没把字号传给卡');
-    assert.equal(typeof cards()[0].props.onFont, 'function', '条没把改字号的回调传给卡');
-    // 图钉动作从卡上直接可触发，回调带上条目 id
-    cards()[0].props.onTogglePin();
-    assert.deepEqual(toggled, ['piscellum/launch'], '图钉回调要带条目 id');
-
-    // 拿开鼠标：卡片仍有 ~160ms 缓冲，过了缓冲再 flush 卡就收起
-    hoverBtn.props.onMouseLeave();
-    m.flush();
-    assert.equal(cards().length, 1, '缓冲期内卡还在');
-    await sleep(260);
-    m.flush();
-    assert.equal(cards().length, 0, '拿开且过了缓冲，卡应该收起');
+  await check('输出走条目行内展开：输出钮、输出块、行内字号钮都在样式表与文案里', () => {
+    const css = String(x.CSS ?? '');
+    for (const cls of ['__ru_outputBtn', '__ru_outputBlock', '__ru_outputHead', '__ru_fontBox']) {
+      assert.ok(css.includes(`.${cls}`), `CSS 缺 ${cls}`);
+    }
+    assert.ok(x.ZH.output, '输出钮的文案键要在');
+    assert.match(css, /.__ru_sheetBody\{[^}]*overflow-y:auto/u, '弹层内容要能滚动（长列表）');
   });
 
-  await check('自动钉住的输出卡跟着长驻 run 走：进程结束才收，一次性命令保留末次输出', () => {
+await check('自动钉住的输出卡跟着长驻 run 走：进程结束才收，一次性命令保留末次输出', () => {
     assert.equal(typeof x.autoPinnedRunEnded, 'function', 'autoPinnedRunEnded 不在 internals 上');
     const runOf = (overrides) => ({
       runId: 'r1',
@@ -1395,55 +1291,30 @@ await (async () => {
     assert.equal(x.autoPinnedRunEnded([runOf({})], null, id), false, '没有项目根时按 entry 匹配');
   });
 
-  await check('弹层按「条上方实际可用高度」封顶（新会话输入框居中时顶部不被裁掉）', () => {
-    assert.equal(typeof x.popupSpaceFor, 'function', 'popupSpaceFor 不在 internals 上');
-    assert.equal(x.POPUP_OFFSET, 8, 'JS 里的缝与 CSS 锚点的 8px 不是同一个数');
-    assert.equal(x.POPUP_SPACE_VAR, '--ru-pop-space');
-
-    // 600 - 8（缝）- 12（顶部留白）= 580
-    assert.equal(x.popupSpaceFor(600), 580);
-    // 最近的裁切祖先（宿主滚动容器）顶边在 76px 处：还要再扣掉 header 那一段
-    assert.equal(x.popupSpaceFor(600, 76), 504);
-    // 条已经贴到上沿 / 跑到视口外：给 0，不能给负数（负的 max-height 会被当成没设上限）
-    assert.equal(x.popupSpaceFor(96, 76), 0);
-    assert.equal(x.popupSpaceFor(20), 0);
-    // 裁切祖先在视口外（整页滚动）时按视口上沿算
-    assert.equal(x.popupSpaceFor(600, -40), 580);
-
-    const css = String(x.CSS ?? '');
-    assert.ok(css.includes('bottom:calc(100% + 8px)'), '弹层锚点的缝与 POPUP_OFFSET 不一致');
-    assert.ok(css.includes(`var(${x.POPUP_SPACE_VAR},100vh)`), 'CSS 没有引用可用高度变量');
-
-    const ruleOf = (selector) => {
-      const start = css.indexOf(selector);
-      assert.ok(start >= 0, `CSS 缺 ${selector}`);
-      const end = css.indexOf('}', start);
-      assert.ok(end > start, `CSS 里 ${selector} 没有闭合`);
-      return css.slice(start, end + 1);
-    };
-    for (const selector of ['.__ru_pop{', '.__ru_pop.__ru_popTall{', '.__ru_hover{', '.__ru_menu{']) {
-      assert.match(
-        ruleOf(selector),
-        /max-height:[^;}]*var\(--ru-pop-space/u,
-        `${selector} 没有按条上方的可用高度封顶（新会话里会被裁掉顶部）`,
-      );
-    }
-
-    // 变量必须真的写进去：CSS 里声明了 var() 但没人赋值，就会一直走 100vh 的兜底。
+    await check('弹层按「触发钮上方实际剩余空间」封顶（新会话输入框居中时顶部不被裁掉）', () => {
     const bundle = readFileSync(bundlePath, 'utf8');
-    assert.match(bundle, /setProperty\(POPUP_SPACE_VAR/u, '没有把量到的可用高度写进 CSS 变量');
+    assert.match(bundle, /maxHeight: place\.maxHeight/u, '弹层没有把量到的高度写进内联样式');
+    assert.match(
+      bundle,
+      /Math\.max\(160, Math\.min\(520, window\.innerHeight \* 0\.72, rect\.top - 16\)\)/u,
+      '高度没有按视口与上方剩余空间夹一道',
+    );
+    assert.match(bundle, /getBoundingClientRect\(\)/u, '没有量触发钮的位置');
+    const css = String(x.CSS ?? '');
+    assert.match(css, /.__ru_sheet\{[^}]*position:fixed/u, '弹层不是固定定位');
   });
 
-  await check('条永远在：没有按钮/没有清单时也保留条与 + 入口', () => {
+  await check('入口永远在：没有按钮/没有清单时仍画触发钮，弹层里给说明', () => {
     const css = String(x.CSS ?? '');
-    assert.ok(css.includes('.__ru_emptyNote'), 'CSS 缺 .__ru_emptyNote（条要留住，中间给说明）');
+    assert.ok(css.includes('.__ru_sheetNote'), 'CSS 缺 .__ru_sheetNote（空列表要留住说明）');
     for (const key of ['allHiddenNote', 'noEntriesNote', 'noProjectNote', 'noManifestNote', 'restoreAll']) {
       assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
       assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
     }
+    assert.equal(css.includes('.__ru_trigger'), true, '触发钮样式要在（入口不能因为没条目就消失）');
   });
 
-  await check('「+」面板：字段控件、检测候选与分段结构都在包里（文案中英各一份）', () => {
+await check('「+」面板：字段控件、检测候选与分段结构都在包里（文案中英各一份）', () => {
     const css = String(x.CSS ?? '');
     for (const cls of ['__ru_advanced', '__ru_chip', '__ru_moreToggle', '__ru_textarea', '__ru_field', '__ru_panel']) {
       assert.ok(css.includes(`.${cls}`), `CSS 缺 .${cls}`);

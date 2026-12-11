@@ -40,6 +40,28 @@ import type {
 const NS = 'dsh-run-deck';
 const API = '/dsh-run-deck/api';
 
+/**
+ * 弹层必须挂到 `document.body`：`conversation.input.left` 在**输入框卡片**里，
+ * 卡片会把固定定位的浮层裁掉（`position:fixed` 在 `contain`/`transform` 祖先下
+ * 还会变成相对祖先定位）。插槽文档把这条写死了，与「工具/技能」弹层同一做法。
+ *
+ * `react-dom` 和 `react` 一样是 ModuleLoader 工厂注入的 seed 模块——构建脚本只处理
+ * `import React` 那一条 ESM，所以这里用工厂里的 `require` 拿它（懒取：拿不到就
+ * 退化成本地渲染，不影响列表本身）。
+ */
+declare const require: (id: string) => unknown;
+
+function portal(node: React.ReactNode): React.ReactElement {
+  const dom = require('react-dom') as
+    | { createPortal?(node: React.ReactNode, container: Element): React.ReactElement }
+    | undefined;
+  if (dom?.createPortal === undefined) {
+    // 极端降级：没有 react-dom 时直接返回节点（会留在原位，但不至于整块不渲染）。
+    return node as React.ReactElement;
+  }
+  return dom.createPortal(node, document.body);
+}
+
 /** 客户端上下文（只列出本插件使用的部分；服务全部按可选获取）。 */
 interface ClientContext {
   readonly logger?: DshLogger;
@@ -153,6 +175,11 @@ const ZH: Record<string, string> = {
   overflow: '更多按钮',
   add: '添加按钮',
   settings: '设置',
+  launcherHint: '点开看这个工作区的运行条目',
+  sheetClose: '关闭运行配置',
+  backToList: '返回列表',
+  neverRun: '未运行过',
+  addEntry: '新建',
   createTitle: '新建启动项',
   helpToggle: '这个面板是做什么的',
   createHelp:
@@ -236,7 +263,7 @@ const ZH: Record<string, string> = {
   addHide: '从按钮条收起',
   addClose: '关闭',
   dragHint: '拖动排序',
-  settingsTitle: 'Run Configuration',
+  settingsTitle: '运行配置',
   settingsManifest: '清单文件',
   settingsSource: '配置来源',
   settingsProject: '项目根目录',
@@ -304,6 +331,11 @@ const EN: Record<string, string> = {
   overflow: 'More buttons',
   add: 'Add button',
   settings: 'Settings',
+  launcherHint: 'Open the run entries of this workspace',
+  sheetClose: 'Close run configuration',
+  backToList: 'Back to list',
+  neverRun: 'never run',
+  addEntry: 'New',
   createTitle: 'New launch entry',
   helpToggle: 'What this panel does',
   createHelp:
@@ -546,19 +578,57 @@ const CSS = [
   // 与卡片之间**不加额外间距**：宿主那 6px 堆叠间距对组内每一行和"组 vs 卡片"
   // 一视同仁，加一条 margin-bottom 会把"组内 6px / 组与卡片 12px"这种不一致做出来。
   // 正常流 + 宿主排版 = 不需要任何 DOM 测量。
-  '.__ru_host{box-sizing:border-box;position:relative;z-index:2;flex:none;width:calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));max-width:calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));margin:0 auto;min-width:0}',
-  // 条自己的表面：照抄宿主给「输入框上方那一列」用的那套——
-  // `--dsw-specific-menu`（半透明面）+ `backdrop-filter: --dsw-menu-backdrop-filter`
-  // （磨砂）+ `--dsw-elevation-panel`（阴影，其描边取 `--dsw-elevation-stroke-color`，
-  // 这里指到 `--dsw-alias-border-l1`）+ `--dsw-radius-lg` 圆角。任务列表/目标/队列
-  // 都是这个组合，所以条和它们看起来是同一组。
-  //
-  // 为什么必须换掉 `--dsw-alias-button-floating-fill`：实测它和输入框卡片的
-  // `--dsw-specific-input-major` **是同一个色**（都是 #2c2c2e），紧挨着看就是一个盒子；
-  // 而 `--dsw-specific-menu` 是 #43454a73，与卡片明显不同。
-  // `--ru-btn-font` / `--ru-btn-icon` 是**胶囊文字与图标尺寸的唯一出处**：三档密度
-  // 只改盒子（高度、内边距、间距、文字截断），不改这两个数（原因见下面紧凑档那段）。
-  '.__ru_bar{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-width:0;height:34px;padding:0 8px;border-radius:var(--dsw-radius-lg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);--ru-btn-font:13px;--ru-btn-icon:16px;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1;overflow:hidden}',
+  // ── 入口：与「工具 / 技能」同款工具栏按钮 ──
+  // 高度 28、内边距 0 5、字号 13、间距 4 —— 逐项照抄同排那两个，站在一起才像一组。
+  '.__ru_root{display:inline-flex;align-items:center;flex:none;min-width:0;font-family:inherit}',
+  '.__ru_trigger{display:inline-flex;align-items:center;gap:4px;flex:none;min-width:0;height:28px;padding:0 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer}',
+  '.__ru_trigger[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+  '.__ru_trigger[data-error="true"]{color:var(--dsw-alias-state-error-primary)}',
+  '.__ru_triggerIcon{display:inline-flex;flex:none;align-items:center;justify-content:center}',
+  '.__ru_triggerLabel{min-width:0;overflow:hidden;text-overflow:ellipsis}',
+  '.__ru_triggerCount{color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}',
+  '.__ru_chevron{display:inline-flex;flex:none;align-items:center;justify-content:center;transition:transform 120ms ease}',
+  '.__ru_trigger[aria-expanded="true"] .__ru_chevron{transform:rotate(180deg)}',
+  // ── 弹层：挂 body 的固定层，位置由组件量一次写进 inline style ──
+  '.__ru_sheet{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;padding:8px;border:0;border-radius:var(--dsw-radius-lg);outline:none;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:12px;line-height:18px;overflow:hidden;isolation:isolate;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
+  '.__ru_sheetHead{display:flex;align-items:center;gap:8px;flex:none;padding:2px 3px 6px;min-width:0}',
+  '.__ru_sheetTitle{flex:none;font-size:13px;line-height:20px;font-weight:600}',
+  '.__ru_sheetProject{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11px}',
+  '.__ru_sheetSpring{flex:1 1 auto}',
+  '.__ru_backBtn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:17px;line-height:1;cursor:pointer}',
+  '.__ru_backBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+  '.__ru_panelTools{display:flex;justify-content:flex-end;margin:0 0 2px}',
+  '.__ru_sheetClose{display:inline-flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}',
+  '.__ru_sheetClose:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+  '.__ru_sheetBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px 3px 1px}',
+  '.__ru_sheetPanel{padding:0 1px 2px}',
+  '.__ru_sheetNote{margin:6px 3px 10px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}',
+  '.__ru_sheetFoot{display:flex;align-items:center;gap:4px;flex:none;margin-top:6px;padding:6px 3px 0;border-top:1px solid var(--dsw-alias-border-l1)}',
+  '.__ru_footBtn{display:inline-flex;align-items:center;gap:4px;flex:none;min-height:26px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:18px;cursor:pointer;white-space:nowrap}',
+  '.__ru_footBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+  '.__ru_footBtn:disabled{opacity:.45;cursor:default}',
+  // ── 一行一个条目（竖排，所以没有密度/溢出这回事）──
+  '.__ru_list{display:flex;flex-direction:column;gap:1px}',
+  '.__ru_entry{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 3px;border-radius:var(--dsw-radius-sm)}',
+  '.__ru_entry:hover{background:var(--dsw-alias-interactive-bg-hover);background:var(--dsw-alias-interactive-bg-hover)}',
+  '.__ru_runBtn{display:inline-flex;align-items:center;justify-content:center;gap:3px;flex:none;min-width:34px;height:26px;padding:0 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1;cursor:pointer}',
+  '.__ru_runBtn:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}',
+  '.__ru_runBtn:disabled{opacity:.45;cursor:default}',
+  '.__ru_runBtn[data-status="running"],.__ru_runBtn[data-status="starting"]{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary)}',
+  '.__ru_runBtn[data-status="ready"]{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}',
+  '.__ru_runIcon{display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1}',
+  '.__ru_entryMain{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}',
+  '.__ru_entryMain:disabled{cursor:default}',
+  '.__ru_entryName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px}',
+  '.__ru_entryCmd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-font-family-mono,monospace);font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}',
+  '.__ru_entryState{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+  '.__ru_entryState[data-status="running"],.__ru_entryState[data-status="starting"]{color:var(--dsw-alias-state-warn-primary)}',
+  '.__ru_entryState[data-status="ready"]{color:var(--dsw-alias-state-success-primary)}',
+  '.__ru_outputBtn{flex:none;height:24px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;line-height:18px;cursor:pointer}',
+  '.__ru_outputBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+  '.__ru_outputBtn[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}',
+  '.__ru_outputBlock{margin:0 0 4px 42px;padding:6px 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2)}',
+  '.__ru_outputHead{display:flex;align-items:center;gap:6px;margin-bottom:4px}',
   '.__ru_btn{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:none;border-radius:100px;background:transparent;color:inherit;font:inherit;font-size:var(--ru-btn-font,13px);line-height:1;cursor:pointer;white-space:nowrap;flex:none;max-width:190px}',
   '.__ru_btn:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}',
   '.__ru_btn:disabled{opacity:.45;cursor:default}',
@@ -571,35 +641,12 @@ const CSS = [
   // 让同一档里每个按钮的图标忽大忽小、按钮宽度也跟着跳。这里统一塞进 16×16 的
   // 居中框、字号固定：三档密度、每颗按钮看到的图标都是同一个尺寸。
   '.__ru_btnIcon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--ru-btn-icon,16px);height:var(--ru-btn-icon,16px);font-size:var(--ru-btn-font,13px);line-height:1}',
-  // ── 紧凑档：真的**变紧**（不是只截断文字），但只紧**内容胶囊** ──
-  // 早先 compact 只做"文字超过 12 字就截断"，可绝大多数标签（`全量检查`、
-  // `重建客户端包`）都在 12 字以内，于是**完整档和紧凑档长得一模一样**。后来
-  // 紧凑档连字号一起降到 12px——那又走到另一头：同一批可运行项目在完整/仅图标里
-  // 是 13px、切到紧凑变 12px，图标也跟着缩，按档位来回对比就是"字和图标忽大忽小"。
-  // 现在密度只由盒子承担（22px 高、内边距 0 6px、间距 4px），字号与图标尺寸三档一致；
-  // 文字截断门槛保持在 8 字（`COMPACT_MAX_CHARS`）。
-  //
-  // **作用域是 `.__ru_grow`，不是整条 `.__ru_btn`**：密度说的是"这一排项目怎么看"，
-  // 而左侧模式钮与右侧 `☰`/`+`/`⚙` 是**控件**——早先它们一起被缩到 22px、内边距 6px，
-  // 于是"换个模式，右边三个按钮也跟着变"看起来很怪。控件在三档里尺寸、位置一致，
-  // 条本身的 padding/gap 也不随密度变，所以固定钮在任何档位都落在同一个位置。
-  '.__ru_bar[data-density="compact"] .__ru_grow{gap:4px}',
-  '.__ru_bar[data-density="compact"] .__ru_grow .__ru_btn{height:22px;padding:0 6px;gap:4px}',
-  // ── 仅图标档：没有文字以后胶囊会变成一个横向的扁条 ──
-  // 26px 高、只剩一个图标时，横向内边距仍是 9px 的话，胶囊宽 30+ 而高 26，
-  // 在视觉上比完整档的胶囊"胖一圈"。仅图标档把左右内边距收到 5px：静止时
-  // 16+5+5 = 26 → 正好是 26×26 的圆；跑起来多一个状态点也还是同高的圆角条。
-  '.__ru_bar[data-density="icon"] .__ru_grow .__ru_btn[data-icon-only="true"]{justify-content:center;min-width:26px;padding:0 5px;gap:4px}',
   '.__ru_dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--dsw-alias-state-success-primary)}',
   // 状态点：就绪=绿（成功），还在跑=琥珀（警告色）+ 呼吸，停不下来=红。
   // 早先不管什么状态都是同一个绿点，"点了半天没动静"根本分不清是在跑还是已经起来。
   '.__ru_btn[data-status="running"] .__ru_dot,.__ru_btn[data-status="starting"] .__ru_dot{background:var(--dsw-alias-state-warn-primary);animation:__ru_pulse 1.4s ease-in-out infinite}',
   '.__ru_btn[data-status="stopping"] .__ru_dot{background:var(--dsw-alias-state-error-primary)}',
   '@keyframes __ru_pulse{0%,100%{opacity:1}50%{opacity:.35}}',
-  '.__ru_grow{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden}',
-  // 全部按钮被收起时的"说明 + 出口"：条还在，只是中间空着。
-  '.__ru_emptyNote{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:12px}',
-  '.__ru_tail{flex:none;display:flex;align-items:center;gap:6px}',
   // 弹出面板 / 溢出菜单：锚在条的上方。
   // ⚠️ 这里的 z-index 只是**我们这条 host 上下文内部**的顺序，跨上下文（比如压过宿主的
   // 「回到底部」圆钮）靠的是 `STACK_LIFT_RULE` —— 把弹层自己的 z-index 调大是没用的。
@@ -623,8 +670,10 @@ const CSS = [
   // 上限除了 80vh/620px，同样要夹一道 `--ru-pop-space`——面板越高，越容易撞上"条在屏幕中间"。
   `.__ru_pop.__ru_popTall{max-height:min(80vh,620px,var(${POPUP_SPACE_VAR},100vh))}`,
   '.__ru_popHint{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);white-space:pre-wrap;word-break:break-word}',
-  // 「没有可添加的条目」这类"说清楚为什么"的提示：比普通 hint 更显眼一点。
-  '.__ru_popNote{margin:0 0 10px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+  // 「没有可添加的条目」这类"说清楚为什么"的提示。
+  // **刻意不上边框/底色**：早先它是一块圆角带边的框，和输入框长得一模一样
+  // （截图里被当成「怎么有个输入框」）；说明文字就该是说明文字。
+  '.__ru_popNote{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
   '.__ru_popNoteRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
   // 新建启动项：一小块表单（写进项目 run.json，和手改同一个文件）。
   '.__ru_newTask{margin:0 0 12px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2)}',
@@ -1549,30 +1598,40 @@ interface BarActions {
   onStop(runId: string): Promise<ApiResult<unknown>>;
 }
 
+/**
+ * 面板种类（`none` = 列表本身）。
+ *
+ * 没有 `overflow` 这一档了：按钮条改到输入框工具栏之后，条目在弹层里**竖排一行一个**，
+ * 不再有"一行放不下就收进 ⋯"的问题——密度与溢出菜单都是横向排布时代的东西。
+ */
+type PanelKind = 'none' | 'add' | 'manage' | 'edit' | 'settings' | 'error' | 'inputs';
+
+/**
+ * 要自动摊开输出的那一条（`presentation.reveal: "always"` 的条目跑起来时）。
+ *
+ * `seq` 每次触发自增：同一条再跑一次也要重新摊开（只比较 entry 字符串的话，
+ * 用户关掉之后第二次跑就不会再亮了）。
+ */
+interface AutoReveal {
+  entry: string;
+  seq: number;
+}
+
 interface BarProps {
   buttons: FloatingButtonView[];
   /**
    * **当前工作区**的 run 记录（`state.projectRuns`，不是全部）。
    *
-   * 条与 ⚙ 面板都是工作区级的东西：按钮只显示这个项目的，那"刚才跑成什么样"
+   * 列表与 ⚙ 面板都是工作区级的东西：条目只显示这个项目的，那「刚才跑成什么样」
    * 也只该是这个项目的。跨工作区的总览在官方设置页那一条（`GlobalSettingsSection`）。
    */
   runs: RunDeckState['runs'];
-  density: ButtonDensity;
   runtime: Runtime;
   busy: string | null;
   actions: BarActions;
-  /**
-   * 改密度（条左侧的循环钮与 ⚙ 里的三颗选项都走这里）。
-   *
-   * **交给宿主壳统一处理"先本地、再写回 host"**：早先条上那颗钮只 setDensity
-   * 本地，下一轮轮询就把旧档位带回来，看起来像"自己跳回去"。只在本组件里
-   * setState 解决不了——写回 host 与"顶住轮询"都发生在壳里。
-   */
-  onSetDensity(next: ButtonDensity): void;
-  /** 输出卡的字号（px）；卡头那组 `A−/A+` 改的就是它。 */
+  /** 输出区（内联展开的那块）的字号（px）。 */
   outputFont: number;
-  /** 改输出卡字号（壳里收敛到可用档位并记住）。 */
+  /** 改输出字号（壳里收敛到可用档位并记住）。 */
   onOutputFont(next: number): void;
   /** 打开「+」面板：只负责新建任务（写进项目 run.json）。 */
   onOpenAdd(): void;
@@ -1582,12 +1641,7 @@ interface BarProps {
   onOpenEdit(entryId: string): void;
   onOpenSettings(): void;
   onOpenError(): void;
-  /** 输出悬浮卡当前"钉"在哪条 entry（卡片头部的图钉按钮控制；null = 没钉，悬停才出现）。 */
-  pinnedEntry: string | null;
-  /** 钉住/拔钉某条条目的输出卡（悬浮卡头部的图钉按钮，条上没有第二颗钉钮）。 */
-  onTogglePin(entry: string): void;
-  onOpenOverflow(): void;
-  openPanel: 'none' | 'add' | 'manage' | 'edit' | 'settings' | 'error' | 'overflow' | 'inputs';
+  openPanel: PanelKind;
   /** 「编辑」面板正在改哪条（旧 entry id）；只在 `openPanel === 'edit'` 时有意义。 */
   editingEntry: string | null;
   onClosePanel(): void;
@@ -1599,7 +1653,7 @@ interface BarProps {
   onReorder(order: string[]): Promise<void>;
   onPin(entry: string, pinned: boolean): Promise<void>;
   /**
-   * 新建启动项（写进项目 run.json 的 tasks[]），成功后由调用方钉到按钮条。
+   * 新建启动项（写进项目 run.json 的 tasks[]），成功后由调用方钉到条上。
    * `button` 是外观（图标/分组），只进本机 layout.json——run.json 里不存展示。
    * 条目写进清单后钉条若失败，结果带 `pinError` 原样回到面板（条目本身已建成）。
    */
@@ -1617,7 +1671,7 @@ interface BarProps {
     entryId: string,
     input: NewTaskInput,
   ): Promise<ApiResult<{ entry: string }>>;
-  /** 最近一次跑/停的失败原因；非 null 时条上出现一个可点的告警标记。 */
+  /** 最近一次跑/停的失败原因；非 null 时列表底部出现一个可点的告警钮。 */
   lastError: string | null;
   /**
    * 填值面板正在为哪条 entry 收集 `${input:…}` 的值（null = 没开着）。
@@ -1630,416 +1684,445 @@ interface BarProps {
     entryId: string,
     values: Record<string, string>,
   ): Promise<ApiResult<unknown>>;
+  /** 宿主要求「跑起来时把这条的输出摊开」（`presentation.reveal: "always"`）。 */
+  autoReveal: AutoReveal | null;
+}
+
+/** 弹层宽度（px）：竖排一行一条，「名称 + 命令行 + 状态 + 输出」放得下。 */
+const SHEET_WIDTH = 400;
+
+/** 这条 entry 现在还活着的 run（没有 = undefined）。 */
+function liveRunOf(
+  runs: RunDeckState['runs'],
+  projectRoot: string,
+  entryId: string,
+): RunRecord | undefined {
+  return runs.find(
+    (run) => run.projectRoot === projectRoot && run.entryId === entryId && run.status !== 'exited',
+  );
+}
+
+/** 这条 entry 最近一次运行记录（含已退出）；`runs` 是倒序，第一条就是最新。 */
+function lastRunOf(
+  runs: RunDeckState['runs'],
+  projectRoot: string,
+  entryId: string,
+): RunRecord | undefined {
+  return runs.find((run) => run.projectRoot === projectRoot && run.entryId === entryId);
 }
 
 /**
- * 按钮条本体：**纯正常流布局**，宽度由插槽给（宿主排版）。
- * 没有 DOM 测量、没有 fixed 定位——因此输入框变宽变窄天然跟随。
+ * 工具栏入口 + 弹层。
+ *
+ * ## 形态（第四个版本，前三个都记在这儿）
+ *   1. 自量 DOM 浮在输入框上沿 —— 脆，`data-composer-card` 选择器一变就歪；
+ *   2. `conversation.input.overlay` —— 那条插槽是卡片内 `height:0; position:absolute`
+ *      的锚点，条只能绝对定位浮在卡片上沿，还会压住同位置的「任务列表」；
+ *   3. `conversation.input.dock` —— 宿主给「输入框上方整宽一行」留的位置，所以它永远
+ *      是一整条横着排的按钮栏，按钮多了要降档（full → compact → icon）、再多了进 ⋯。
+ *   4. **现在**：一个和「工具 / 技能」同款的工具栏按钮（`conversation.input.left`），
+ *      点开向上弹出一层，**竖排一行一个条目**——密度这个选项因此没有意义了。
+ *
+ * ## 为什么弹层必须 portal 到 body
+ * 插槽文档明说：`conversation.input.left` 在**输入框卡片**里，卡片会把固定定位的
+ * 浮层裁掉（`position:fixed` 在 `contain`/`transform` 祖先下变成相对祖先定位）。
+ * 所以弹层挂 body，位置由触发钮的 `getBoundingClientRect()` 算一次、再跟随
+ * resize/scroll 重算；输入框卡片怎么动都不影响它。
  */
-function FloatingBar(props: BarProps): React.ReactElement | null {
-  const {
-    buttons, runs, density, runtime, busy, actions, onSetDensity,
-    onOpenAdd, onOpenManage, onOpenSettings, onOpenError, onOpenOverflow, openPanel, onClosePanel,
-    pinnedEntry, onTogglePin,
-  } = props;
+function RunDeckLauncher(props: BarProps): React.ReactElement | null {
+  const { runtime, buttons, busy, actions, projectRoot, openPanel, onClosePanel, outputFont } = props;
+  const [open, setOpen] = React.useState(false);
+  const [openOutput, setOpenOutput] = React.useState<string | null>(null);
+  const [place, setPlace] = React.useState<{
+    left: number;
+    width: number;
+    bottom: number;
+    maxHeight: number;
+  } | null>(null);
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const sheetRef = React.useRef<HTMLDivElement | null>(null);
 
-  /* ── 输出悬浮卡：悬停显示 / 拿开就消失 / 📌 钉住常驻 ── */
-  const [hoverEntry, setHoverEntry] = React.useState<string | null>(null);
-  /** 预览卡左缘缓存（px，相对 `__ru_host`）；鼠标进按钮那一刻量一次。 */
-  const hoverLeft = React.useRef<Record<string, number>>({});
-  const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const ordered = [...buttons].sort((left, right) => left.order - right.order);
+  const expanded = open || openPanel !== 'none';
 
-  const keepHover = (entry: string): void => {
-    if (hideTimer.current !== null) {
-      clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    }
-    setHoverEntry(entry);
-  };
-  /** "拿开就消失" ≠ 立即消失：留 160ms，让鼠标从按钮挪进卡片那段间隙不闪断。 */
-  const scheduleHide = (): void => {
-    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => {
-      hideTimer.current = null;
-      setHoverEntry(null);
-    }, 160);
-  };
-  /**
-   * 当前字号下输出卡的宽度（px）：基准宽 × 字号缩放比，且不超过条宽减 16。
-   *
-   * 卡宽以前是写死的 560，字号一调窗口就宽窄不合适（大了会探出条外，小了白占地方），
-   * 现在宽度只有一个来路——和 CSS 里那条 `width:min(calc(… * --ru-out-scale), 100% - 16px)`
-   * 说同一件事，只是这里要拿数值去做左缘夹取。
-   */
-  const outputCardWidth = (hostWidth: number): number =>
-    Math.min(OUTPUT_CARD_BASE_WIDTH * outputCardScale(props.outputFont), Math.max(0, hostWidth - 16));
+  const close = React.useCallback((): void => {
+    setOpen(false);
+    setOpenOutput(null);
+    onClosePanel();
+  }, [onClosePanel]);
 
-  /**
-   * 记下这颗按钮的左缘（`__ru_bar` 自己没有定位上下文 → offsetParent 就是
-   * `__ru_host`），顺手把卡往里推到卡宽以内（别探出条外被裁掉半边）。
-   */
-  const noteChip = (entry: string, node: HTMLElement | null): void => {
+  /** 量触发钮位置 → 弹层贴在它的正上方（左缘夹在视口内，高度按上方剩余空间收）。 */
+  const measure = React.useCallback((): void => {
+    const node = triggerRef.current;
     if (node === null) return;
-    const width = hostRef.current?.clientWidth ?? 0;
-    const card = outputCardWidth(width);
-    hoverLeft.current[entry] = Math.max(8, Math.min(node.offsetLeft, width - card - 8));
-  };
-
-  /**
-   * 把卡的左缘夹回条内。
-   *
-   * 悬停时量到的左缘是按**当时**的卡宽夹的；字号之后又变大，卡就宽了——
-   * 每帧渲染时按当前字号再夹一次，右缘永远不会探出条外。
-   */
-  const clampCardLeft = (raw: number): number => {
-    const width = hostRef.current?.clientWidth ?? 0;
-    if (width <= 0) return Math.max(8, raw);
-    return Math.max(8, Math.min(raw, width - outputCardWidth(width) - 8));
-  };
-
-  /**
-   * 量一次「条上方还有多少高度」，写进 CSS 变量供所有向上弹的层使用。
-   *
-   * 每次渲染后都量（下面那个 `useLayoutEffect` 不带依赖）：宿主会在会话从空白变成
-   * 有对话时把输入框从屏幕中间挪到底部，这种移动不伴随我们自己的状态变化，只靠
-   * resize 事件抓不到；而父组件每 2.5 秒轮询一次，等于顺手校准。
-   */
-  const syncPopupSpace = React.useCallback((): void => {
-    const host = hostRef.current;
-    if (host === null) return;
-    const space = popupSpaceFor(host.getBoundingClientRect().top, popupClipTop(host));
-    host.style.setProperty(POPUP_SPACE_VAR, `${space}px`);
+    const rect = node.getBoundingClientRect();
+    const width = Math.min(SHEET_WIDTH, Math.max(240, window.innerWidth - 16));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const bottom = Math.max(8, window.innerHeight - rect.top + 8);
+    const maxHeight = Math.max(160, Math.min(520, window.innerHeight * 0.72, rect.top - 16));
+    setPlace({ left, width, bottom, maxHeight });
   }, []);
 
   React.useLayoutEffect(() => {
-    syncPopupSpace();
-  });
+    if (!expanded) {
+      setPlace(null);
+      return;
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    window.visualViewport?.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.visualViewport?.removeEventListener('resize', measure);
+    };
+  }, [expanded, measure]);
 
-  React.useLayoutEffect(() => {
+  /**
+   * 输入框卡片住在宿主的滚动容器里：容器一滚，触发钮的位置就变了。
+   * 每帧最多量一次（scroll 事件本身是高频的）。
+   */
+  React.useEffect(() => {
+    if (!expanded) return;
     let frame = 0;
     const schedule = (): void => {
       if (frame !== 0) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        syncPopupSpace();
+        measure();
       });
     };
-    const onScroll = (event: Event): void => {
-      // 面板/悬浮卡自己的滚动不改变条的位置；滚动时每帧量一次布局没有意义。
-      if (event.target instanceof Element && event.target.closest('.__ru_host') !== null) return;
-      schedule();
-    };
-    window.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('resize', schedule);
-    // 条住在宿主的滚动容器里（新会话居中时尤其明显）：容器一滚，条的位置就变了。
-    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('scroll', schedule, true);
     return () => {
+      window.removeEventListener('scroll', schedule, true);
       if (frame !== 0) window.cancelAnimationFrame(frame);
-      window.removeEventListener('resize', schedule);
-      window.visualViewport?.removeEventListener('resize', schedule);
-      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [syncPopupSpace]);
+  }, [expanded, measure]);
 
-  /** 钉住的卡（`reveal:always` 自动钉的那张）没经过"悬停量位"，布局时找按钮量一次。 */
-  React.useLayoutEffect(() => {
-    if (pinnedEntry === null) return;
-    // 属性选择器的值是带引号的字面量：用 JSON.stringify 转义（不依赖 CSS.escape）。
-    const chip =
-      hostRef.current?.querySelector<HTMLElement>(`[data-entry="${JSON.stringify(pinnedEntry).slice(1, -1)}"]`);
-    if (chip !== null && chip !== undefined) noteChip(pinnedEntry, chip);
-  }, [pinnedEntry]);
+  /** 点外面 / Esc 关掉（面板打开时也一样：它只是同一层弹层里的另一屏）。 */
+  React.useEffect(() => {
+    if (!expanded) return;
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (sheetRef.current?.contains(target) === true) return;
+      if (triggerRef.current?.contains(target) === true) return;
+      close();
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [expanded, close]);
 
-  /** 悬停钉住都不在 → 没有卡。钉住的优先（图钉说了算，悬停只管没钉住的）。 */
-  const shownEntry = pinnedEntry ?? hoverEntry;
+  /** `reveal: "always"` 的条目跑起来 → 打开弹层并摊开它的输出。 */
+  React.useEffect(() => {
+    if (props.autoReveal === null) return;
+    setOpen(true);
+    setOpenOutput(props.autoReveal.entry);
+  }, [props.autoReveal?.seq]);
+
+  const title = runtime.t('settingsNav');
+  const projectLabel = projectRoot === null ? runtime.t('noProjectNote') : projectNameOf(projectRoot);
 
   /**
-   * 填值面板的目标（openPanel === 'inputs' 时有值）。entry 在焦点条目里找——
-   * 按钮（含溢出菜单）本来就只来自焦点项目。
+   * 弹层标题：列表态显示「运行配置 + 项目名」，面板态显示那一屏自己的名字。
+   * 标题统一在**头部**（右侧是关闭 ✕、面板态另有返回 ‹），所以各面板函数里
+   * 不再各写一个 `<h4>`、也不在底部再放一颗「关闭」——两处出口正是"反直觉"的来源。
    */
+  const panelTitleKey =
+    openPanel === 'add'
+      ? 'createTitle'
+      : openPanel === 'manage'
+        ? 'manageTitle'
+        : openPanel === 'edit'
+          ? 'editTitle'
+          : openPanel === 'settings'
+            ? 'settingsTitle'
+            : openPanel === 'error'
+              ? 'errorTitle'
+              : openPanel === 'inputs'
+                ? 'inputsTitle'
+                : null;
+  const headerTitle = panelTitleKey === null ? title : runtime.t(panelTitleKey);
+
   const inputPrompt = props.inputPrompt;
   const promptEntry =
     inputPrompt === null
       ? undefined
       : props.entries.find((candidate) => candidate.id === inputPrompt.entryId);
 
-  /**
-   * **条永远在**：插件装上了就该一直有个入口。
-   *
-   * 早先"没有按钮就整条不画"，于是按钮全被收起（或项目还没有清单）时，`+` 也跟着
-   * 消失——用户既看不到状态，也没地方新建/钉回按钮，只能去手写配置文件。
-   * 现在只把中间那条空地换成一句可操作的说明；真正的"没焦点"也照样显示，
-   * 只是 `+` 会禁用（没有项目根目录可写）。
-   */
-  const hiddenAll = buttons.length === 0;
-  const noEntries = props.entries.length === 0;
+  const panelBody =
+    openPanel === 'add' ? (
+      <AddPanel {...props} />
+    ) : openPanel === 'manage' ? (
+      <ManagePanel {...props} />
+    ) : openPanel === 'edit' && props.editingEntry !== null ? (
+      <EditPanel
+        entryId={props.editingEntry}
+        entries={props.entries}
+        runtime={runtime}
+        projectRoot={props.projectRoot}
+        onUpdateTask={props.onUpdateTask}
+        onClosePanel={props.onClosePanel}
+      />
+    ) : openPanel === 'settings' ? (
+      <SettingsPanel {...props} />
+    ) : openPanel === 'error' && props.lastError !== null ? (
+      <ErrorPanel
+        runtime={runtime}
+        message={props.lastError}
+        onOpenSettings={props.onOpenSettings}
+        onClosePanel={props.onClosePanel}
+      />
+    ) : openPanel === 'inputs' && inputPrompt !== null && promptEntry !== undefined ? (
+      <InputPromptPanel
+        entry={promptEntry}
+        runtime={runtime}
+        onRun={async (values) => {
+          await props.onRunWithInputs(inputPrompt.projectRoot, inputPrompt.entryId, values);
+        }}
+        onClosePanel={props.onClosePanel}
+      />
+    ) : null;
 
-  const ordered = [...buttons].sort((left, right) => left.order - right.order);
-  // 逐级降档：按当前密度估算每条占用，放不下的进溢出菜单。
-  // 用 CSS 的 flex + overflow 兜住视觉；这里的估算是为了让溢出菜单有内容。
-  const perButton = density === 'icon' ? 34 : density === 'compact' ? 100 : 176;
-  const capacity = 8; // 估算上限；真实裁剪交给 CSS
-  void perButton;
-  const visible = ordered.slice(0, Math.min(ordered.length, capacity));
-  const overflow = ordered.slice(visible.length);
+  const errorState = props.lastError !== null;
+  const triggerHint = errorState
+    ? `${title}：${props.lastError}`
+    : `${title} · ${runtime.t('launcherHint')}（${ordered.length}）`;
 
-  const liveRunOf = (projectRoot: string, entryId: string): string | undefined =>
-    runs.find(
-      (run) =>
-        run.projectRoot === projectRoot && run.entryId === entryId && run.status !== 'exited',
-    )?.runId;
-
-  /**
-   * 左侧固定钮：三档密度循环。
-   *
-   * 原来的写法只在字形上做文章（`▥`/`▤`/`▨` 三个"方块填充度"），三个字形几乎一样，
-   * 谁也看不出它在控制什么、现在在第几档。现在：
-   *   - 按钮上**直接写出当前档位的名字**（完整 / 紧凑 / 图标），字形只是恒定的控件标记；
-   *   - tooltip（`title`）写明"这是按钮密度、当前第几档、点一下到哪一档"。
-   */
-  const densityStateLabel = runtime.t(densityLabelKey(density));
-  const densityNextLabel = runtime.t(densityLabelKey(nextDensityOf(density)));
-  const densityHint =
-    `${runtime.t('settingsDensity')}：${densityStateLabel}` +
-    ` · ${runtime.t('densityCycle')} → ${densityNextLabel}`;
+  const outStyle = {
+    [OUTPUT_FONT_VAR]: `${clampOutputFont(outputFont)}px`,
+  } as React.CSSProperties;
 
   return (
-    <div className="__ru_host" ref={hostRef}>
-      {openPanel === 'add' ? (
-        <div className="__ru_pop __ru_popTall">
-          <AddPanel {...props} />
-        </div>
-      ) : null}
-      {openPanel === 'manage' ? (
-        <div className="__ru_pop __ru_popTall">
-          <ManagePanel {...props} />
-        </div>
-      ) : null}
-      {openPanel === 'edit' && props.editingEntry !== null ? (
-        <div className="__ru_pop __ru_popTall">
-          <EditPanel
-            entryId={props.editingEntry}
-            entries={props.entries}
-            runtime={runtime}
-            projectRoot={props.projectRoot}
-            onUpdateTask={props.onUpdateTask}
-            onClosePanel={onClosePanel}
-          />
-        </div>
-      ) : null}
-      {openPanel === 'settings' ? (
-        <div className="__ru_pop">
-          <SettingsPanel {...props} />
-        </div>
-      ) : null}
-      {openPanel === 'error' && props.lastError !== null ? (
-        <div className="__ru_pop">
-          <ErrorPanel
-            runtime={runtime}
-            message={props.lastError}
-            onOpenSettings={onOpenSettings}
-            onClosePanel={onClosePanel}
-          />
-        </div>
-      ) : null}
-      {openPanel === 'inputs' && inputPrompt !== null && promptEntry !== undefined ? (
-        <div className="__ru_pop">
-          <InputPromptPanel
-            entry={promptEntry}
-            runtime={runtime}
-            onRun={async (values) => {
-              await props.onRunWithInputs(inputPrompt.projectRoot, inputPrompt.entryId, values);
-            }}
-            onClosePanel={onClosePanel}
-          />
-        </div>
-      ) : null}
-      {openPanel === 'overflow' && overflow.length > 0 ? (
-        <div className="__ru_menu">
-          {overflow.map((button) => {
-            const runId = liveRunOf(button.projectRoot, button.entry);
-            return (
-              <button
-                type="button"
-                key={button.entry}
-                className="__ru_menuItem"
-                onClick={() => {
-                  if (runId !== undefined) void actions.onStop(runId);
-                  else if (entryNeedsInputs(props.entries, button.entry)) {
-                    // 不关面板：onRun 会把 overflow 换成填值面板（同步 setPanel 在它首个 await 前）
-                    void actions.onRun(button.projectRoot, button.entry);
-                    return;
-                  } else void actions.onRun(button.projectRoot, button.entry);
-                  onClosePanel();
-                }}
-              >
-                <span className="__ru_btnIcon" aria-hidden="true">{iconGlyph(button.icon)}</span>
-                <span>{button.label ?? button.entryLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {/* ⌃ 输出悬浮卡：悬停显示 / 拿开就消失 / 📌 可钉住（图钉说的算，悬停只管没钉的） */}
-      {shownEntry !== null ? (
-        <RunPreviewCard
-          run={outputRunOf(runs, props.projectRoot, shownEntry)}
-          runtime={runtime}
-          pinned={pinnedEntry === shownEntry}
-          left={clampCardLeft(hoverLeft.current[shownEntry] ?? 8)}
-          font={props.outputFont}
-          onFont={props.onOutputFont}
-          onTogglePin={() => onTogglePin(shownEntry)}
-          onPreviewEnter={() => keepHover(shownEntry)}
-          onPreviewLeave={scheduleHide}
-        />
-      ) : null}
-
-      <div className="__ru_bar" data-testid="run-deck-bar" data-density={density}>
-        <button
-          type="button"
-          className="__ru_btn __ru_fixed"
-          onClick={() => onSetDensity(nextDensityOf(density))}
-          title={densityHint}
-          aria-label={densityHint}
-        >
-          {/* 字形恒定（"这是一个控件"的标记），档位靠文字说清楚 */}
-          <span className="__ru_btnIcon" aria-hidden="true">▤</span>
-          <span className="__ru_btnLabel">{densityStateLabel}</span>
-        </button>
-
-        <div className="__ru_grow">
-          {hiddenAll ? (
-            <span className="__ru_emptyNote">
-              {!noEntries
-                ? runtime.t('allHiddenNote')
-                : props.projectRoot === null
-                  ? runtime.t('noProjectNote')
-                  : runtime.t('noEntriesNote')}
-            </span>
-          ) : null}
-          {visible.map((button) => {
-            const runId = liveRunOf(button.projectRoot, button.entry);
-            const active = button.active === true;
-            const text = labelFor(button, density);
-            const status = button.status;
-            // 状态要看得出来：还在跑（构建/启动中）与已经就绪是两件事，
-            // 早先两者都是同一个绿点，于是"点了半天没动静"根本分不清。
-            const statusLabel =
-              status === 'ready'
-                ? runtime.t('ready')
-                : status === 'running' || status === 'starting'
-                  ? runtime.t('running')
-                  : status === 'stopping'
-                    ? runtime.t('stopping')
-                    : runtime.t('run');
-            return (
-              <button
-                type="button"
-                key={button.entry}
-                className={active ? '__ru_btn __ru_btnActive' : '__ru_btn'}
-                onClick={() => {
-                  if (runId !== undefined) void actions.onStop(runId);
-                  else void actions.onRun(button.projectRoot, button.entry);
-                }}
-                disabled={busy !== null}
-                data-entry={button.entry}
-                data-status={active ? (status ?? 'running') : 'idle'}
-                // 仅图标档下没有文字，胶囊要靠这条属性换成"方形"内边距（见 CSS）。
-                data-icon-only={text.length === 0 ? 'true' : 'false'}
-                onMouseEnter={
-                  active
-                    ? (event) => {
-                        keepHover(button.entry);
-                        noteChip(button.entry, event.currentTarget);
-                      }
-                    : undefined
-                }
-                onMouseLeave={active ? scheduleHide : undefined}
-                title={
-                  `${button.label ?? button.entryLabel} — ${active ? runtime.t('stop') : runtime.t('run')}` +
-                  (active ? `（${statusLabel}）` : '')
-                }
-              >
-                <span className="__ru_btnIcon" aria-hidden="true">{iconGlyph(button.icon)}</span>
-                {text.length > 0 ? <span className="__ru_btnLabel">{text}</span> : null}
-                {active ? <span className="__ru_dot" /> : null}
-              </button>
-            );
-          })}
-          {overflow.length > 0 ? (
-            <button
-              type="button"
-              className="__ru_btn"
-              onClick={onOpenOverflow}
-              title={runtime.t('overflow')}
+    <span className="__ru_root">
+      <button
+        type="button"
+        ref={triggerRef}
+        className="__ru_trigger"
+        data-error={errorState ? 'true' : 'false'}
+        aria-expanded={expanded}
+        aria-haspopup="dialog"
+        title={triggerHint}
+        aria-label={triggerHint}
+        onClick={() => {
+          if (expanded) close();
+          else setOpen(true);
+        }}
+      >
+        <span className="__ru_triggerIcon" aria-hidden="true">
+          <RunDeckMark size={14} />
+        </span>
+        <span className="__ru_triggerLabel">{title}</span>
+        <span className="__ru_triggerCount" aria-hidden="true">
+          {ordered.length}
+        </span>
+        <span className="__ru_chevron" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </span>
+      </button>
+      {expanded && place !== null
+        ? portal(
+            <div
+              ref={sheetRef}
+              className="__ru_sheet"
+              role="dialog"
+              aria-modal={false}
+              aria-label={title}
+              style={{ left: place.left, width: place.width, bottom: place.bottom, maxHeight: place.maxHeight }}
             >
-              ⋯
-            </button>
-          ) : null}
-        </div>
-
-        <div className="__ru_tail">
-          {/*
-            起不来的原因必须看得见。点它开的是**这条错误自己的面板**，不是设置面板——
-            早先这里直接 `onOpenSettings`，于是"点了启动失败几个字，弹出来的是设置界面"，
-            而真正的原因只藏在 tooltip 里（还得悬停才看得到）。
-          */}
-          {props.lastError !== null ? (
-            <button
-              type="button"
-              className={openPanel === 'error' ? '__ru_btn __ru_errorBtn __ru_fixed' : '__ru_btn __ru_errorBtn'}
-              onClick={props.onOpenError}
-              title={props.lastError}
-              aria-label={`${runtime.t('runFailed')}：${props.lastError}`}
-            >
-              <span className="__ru_btnIcon" aria-hidden="true">⚠</span>
-              <span className="__ru_btnLabel">{runtime.t('runFailed')}</span>
-            </button>
-          ) : null}
-          {/*
-            ☰ 管理：排序 + 从条上移除，都在同一个面板里。
-
-            **0 个条目也要能打开**：面板里有自己的空状态说明（「这个目录还没有启动项 ·
-            点 + 新建第一条」），禁用它只会让用户分不清"是没东西可管"还是"插件坏了"。
-            早先这里绑的是 `entries.length === 0`，于是那段空状态代码永远走不到。
-          */}
-          <button
-            type="button"
-            className={openPanel === 'manage' ? '__ru_btn __ru_fixed' : '__ru_btn'}
-            onClick={onOpenManage}
-            title={runtime.t('manageTitle')}
-            aria-label={runtime.t('manageTitle')}
-          >
-            ☰
-          </button>
-          <button
-            type="button"
-            className={openPanel === 'add' ? '__ru_btn __ru_fixed' : '__ru_btn'}
-            onClick={onOpenAdd}
-            title={runtime.t('add')}
-            aria-label={runtime.t('add')}
-            disabled={props.projectRoot === null}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className={openPanel === 'settings' ? '__ru_btn __ru_fixed' : '__ru_btn'}
-            onClick={onOpenSettings}
-            title={runtime.t('settings')}
-            aria-label={runtime.t('settings')}
-          >
-            ⚙
-          </button>
-        </div>
-      </div>
-    </div>
+              <div className="__ru_sheetHead">
+                {openPanel !== 'none' ? (
+                  <button
+                    type="button"
+                    className="__ru_backBtn"
+                    onClick={props.onClosePanel}
+                    aria-label={runtime.t('backToList')}
+                    title={runtime.t('backToList')}
+                  >
+                    ‹
+                  </button>
+                ) : null}
+                <span className="__ru_sheetTitle">{headerTitle}</span>
+                {openPanel === 'none' ? (
+                  <span className="__ru_sheetProject" title={projectRoot ?? ''}>
+                    {projectLabel}
+                  </span>
+                ) : null}
+                <span className="__ru_sheetSpring" />
+                <button
+                  type="button"
+                  className="__ru_sheetClose"
+                  onClick={close}
+                  aria-label={runtime.t('sheetClose')}
+                  title={runtime.t('sheetClose')}
+                >
+                  ✕
+                </button>
+              </div>
+              {openPanel === 'none' ? (
+                <>
+                  <div className="__ru_sheetBody">
+                    {ordered.length === 0 ? (
+                      <p className="__ru_sheetNote">
+                        {props.projectRoot === null
+                          ? runtime.t('noProjectNote')
+                          : props.entries.length === 0
+                            ? runtime.t('noEntriesNote')
+                            : runtime.t('allHiddenNote')}
+                      </p>
+                    ) : (
+                      <div className="__ru_list">
+                        {ordered.map((button) => {
+                          const entry = props.entries.find(
+                            (candidate) => candidate.id === button.entry,
+                          );
+                          const live = liveRunOf(props.runs, button.projectRoot, button.entry);
+                          const last = lastRunOf(props.runs, button.projectRoot, button.entry);
+                          const active = live !== undefined;
+                          const command =
+                            entry === undefined ? '' : [entry.command, ...entry.args].join(' ');
+                          const stateText = live !== undefined
+                            ? runtime.t(live.status)
+                            : last === undefined
+                              ? runtime.t('neverRun')
+                              : runtime.t(last.status);
+                          const label = button.label ?? button.entryLabel;
+                          const toggle = (): void => {
+                            if (busy !== null) return;
+                            if (live !== undefined) void actions.onStop(live.runId);
+                            else void actions.onRun(button.projectRoot, button.entry);
+                          };
+                          return (
+                            <React.Fragment key={button.entry}>
+                              <div className="__ru_entry" data-entry={button.entry}>
+                                <button
+                                  type="button"
+                                  className="__ru_runBtn"
+                                  data-status={active ? (live.status ?? 'running') : 'idle'}
+                                  onClick={toggle}
+                                  disabled={busy !== null}
+                                  title={`${label} — ${active ? runtime.t('stop') : runtime.t('run')}`}
+                                  aria-label={`${label} — ${active ? runtime.t('stop') : runtime.t('run')}`}
+                                >
+                                  <span className="__ru_runIcon" aria-hidden="true">
+                                    {iconGlyph(button.icon)}
+                                  </span>
+                                  {active ? <span className="__ru_dot" /> : null}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="__ru_entryMain"
+                                  onClick={toggle}
+                                  disabled={busy !== null}
+                                  title={command.length > 0 ? command : label}
+                                >
+                                  <span className="__ru_entryName">{label}</span>
+                                  {command.length > 0 ? (
+                                    <span className="__ru_entryCmd">{command}</span>
+                                  ) : null}
+                                </button>
+                                <span className="__ru_entryState" data-status={active ? (live.status ?? 'running') : last?.status ?? 'idle'}>
+                                  {stateText}
+                                </span>
+                                {last !== undefined ? (
+                                  <button
+                                    type="button"
+                                    className="__ru_outputBtn"
+                                    aria-expanded={openOutput === button.entry}
+                                    onClick={() =>
+                                      setOpenOutput(openOutput === button.entry ? null : button.entry)
+                                    }
+                                    title={runtime.t('output')}
+                                  >
+                                    {runtime.t('output')}
+                                  </button>
+                                ) : null}
+                              </div>
+                              {openOutput === button.entry && last !== undefined ? (
+                                <div className="__ru_outputBlock" style={outStyle}>
+                                  <div className="__ru_outputHead">
+                                    <span className="__ru_statusBadge" data-status={last.status}>
+                                      {runtime.t(last.status)}
+                                    </span>
+                                    <span className="__ru_hoverSpring" />
+                                    <OutputFontStepper
+                                      font={clampOutputFont(outputFont)}
+                                      runtime={runtime}
+                                      onFont={props.onOutputFont}
+                                    />
+                                  </div>
+                                  {last.rawTail !== undefined && last.rawTail.length > 0 ? (
+                                    <pre className="__ru_outView">
+                                      <ColoredLog lines={last.rawTail} />
+                                    </pre>
+                                  ) : last.tail !== undefined && last.tail.length > 0 ? (
+                                    <pre className="__ru_outView">{last.tail.join('\n')}</pre>
+                                  ) : (
+                                    <pre className="__ru_outView">{runtime.t('outputEmpty')}</pre>
+                                  )}
+                                </div>
+                              ) : null}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="__ru_sheetFoot">
+                    <button
+                      type="button"
+                      className="__ru_footBtn"
+                      onClick={props.onOpenManage}
+                      title={runtime.t('manageTitle')}
+                    >
+                      ☰ {runtime.t('manageTitle')}
+                    </button>
+                    <button
+                      type="button"
+                      className="__ru_footBtn"
+                      onClick={props.onOpenAdd}
+                      disabled={projectRoot === null}
+                      title={runtime.t('addEntry')}
+                    >
+                      ＋ {runtime.t('addEntry')}
+                    </button>
+                    <button
+                      type="button"
+                      className="__ru_footBtn"
+                      onClick={props.onOpenSettings}
+                      title={runtime.t('settings')}
+                    >
+                      ⚙ {runtime.t('settings')}
+                    </button>
+                    {errorState ? (
+                      <button
+                        type="button"
+                        className="__ru_footBtn __ru_errorBtn"
+                        onClick={props.onOpenError}
+                        title={props.lastError ?? ''}
+                      >
+                        ⚠ {runtime.t('runFailed')}
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <div className="__ru_sheetBody __ru_sheetPanel">{panelBody}</div>
+              )}
+            </div>,
+          )
+        : null}
+    </span>
   );
 }
-
 /* ================================================================== *
  * `+` 面板：当前工作区的全部条目 + burger 拖拽排序
  *
@@ -2488,11 +2571,6 @@ function TaskFormFields(props: {
         >
           {submitLabel}
         </button>
-        {closeLabel !== undefined && onClosePanel !== undefined ? (
-          <button type="button" className="__ru_btn" onClick={onClosePanel}>
-            {closeLabel}
-          </button>
-        ) : null}
       </div>
     </>
   );
@@ -2687,8 +2765,7 @@ function AddPanel(props: BarProps): React.ReactElement {
 
   return (
     <div>
-      <h4 className="__ru_popTitle">
-        {runtime.t('createTitle')}
+      <div className="__ru_panelTools">
         <button
           type="button"
           className="__ru_helpToggle"
@@ -2699,7 +2776,7 @@ function AddPanel(props: BarProps): React.ReactElement {
         >
           ?
         </button>
-      </h4>
+      </div>
       {helpOpen ? (
         <div className="__ru_helpBox">
           <p className="__ru_helpText">{runtime.t('createHelp')}</p>
@@ -2888,7 +2965,6 @@ function EditPanel(props: {
 
   return (
     <div>
-      <h4 className="__ru_popTitle">{runtime.t('editTitle')}</h4>
       <p className="__ru_popHint">{runtime.t('editHint')}</p>
       {error !== null ? <p className="__ru_error">❌ {error}</p> : null}
       {saved ? (
@@ -3163,7 +3239,6 @@ function ManagePanel(props: BarProps): React.ReactElement {
 
   return (
     <div ref={listRef}>
-      <h4 className="__ru_popTitle">{runtime.t('manageTitle')}</h4>
       {error !== null ? <p className="__ru_error">❌ {error}</p> : null}
       {projectRoot === null ? (
         <p className="__ru_popNote">{runtime.t('noProjectNote')}</p>
@@ -3285,13 +3360,6 @@ function ManagePanel(props: BarProps): React.ReactElement {
           </button>
         </div>
       ) : null}
-
-      <div className="__ru_sep" />
-      <div className="__ru_rowActions" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="__ru_btn" onClick={onClosePanel}>
-          {runtime.t('addClose')}
-        </button>
-      </div>
     </div>
   );
 }
@@ -3318,22 +3386,15 @@ function ErrorPanel(props: {
   onOpenSettings(): void;
   onClosePanel(): void;
 }): React.ReactElement {
-  const { runtime, message, onOpenSettings, onClosePanel } = props;
+  const { runtime, message, onOpenSettings } = props;
   return (
     <div>
-      <h4 className="__ru_popTitle">
-        <span aria-hidden="true">⚠ </span>
-        {runtime.t('errorTitle')}
-      </h4>
       {/* 原话整段保留（换行、长路径都不折损），可以选中复制 */}
       <p className="__ru_errorText">{message}</p>
       <p className="__ru_popHint">{runtime.t('errorHint')}</p>
       <div className="__ru_rowActions" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="__ru_btn" onClick={onOpenSettings}>
           {runtime.t('errorOpenSettings')}
-        </button>
-        <button type="button" className="__ru_btn" onClick={onClosePanel}>
-          {runtime.t('errorClose')}
         </button>
       </div>
     </div>
@@ -3383,7 +3444,6 @@ function InputPromptPanel(props: InputPromptProps): React.ReactElement {
 
   return (
     <div>
-      <h4 className="__ru_popTitle">{runtime.t('inputsTitle')}</h4>
       <p className="__ru_popHint">{runtime.t('inputsHint')}</p>
       {required.map((input) => (
         <div className="__ru_field" key={input.id}>
@@ -3407,9 +3467,6 @@ function InputPromptPanel(props: InputPromptProps): React.ReactElement {
         </div>
       ))}
       <div className="__ru_rowActions" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="__ru_btn" onClick={props.onClosePanel} disabled={busy}>
-          {runtime.t('inputsCancel')}
-        </button>
         <button
           type="button"
           className="__ru_btn __ru_btnActive"
@@ -3840,7 +3897,7 @@ function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.Reac
  * 一个面板只回答一个问题，别把两种作用域混在同一屏里。
  */
 function SettingsPanel(props: BarProps): React.ReactElement {
-  const { runtime, density, warnings, onClosePanel } = props;
+  const { runtime, warnings, onClosePanel } = props;
 
   /**
    * 记录分两组：还在跑的、已经结束的。
@@ -3852,26 +3909,8 @@ function SettingsPanel(props: BarProps): React.ReactElement {
   const activeRuns = props.runs.filter((run) => run.status !== 'exited');
   const finishedRuns = props.runs.filter((run) => run.status === 'exited');
 
-  /**
-   * 选一档密度：走 `onSetDensity`（壳里先改本地再写回 host）。
-   *
-   * 早先这里是"自己 POST，然后等下一轮轮询把新档位带回来"——点下去到高亮
-   * 换过来之间最多差 2.5 秒，看起来像点了没反应。
-   */
-  const choose = (next: ButtonDensity): void => {
-    props.onSetDensity(next);
-  };
-
-  const options: Array<{ value: ButtonDensity; label: string }> = [
-    { value: 'full', label: runtime.t('densityFull') },
-    { value: 'compact', label: runtime.t('densityCompact') },
-    { value: 'icon', label: runtime.t('densityIcon') },
-  ];
-
   return (
     <div>
-      <h4 className="__ru_popTitle">{runtime.t('settingsTitle')}</h4>
-
       <div className="__ru_kv">
         <span className="__ru_key">{runtime.t('settingsProject')}</span>
         <span className="__ru_val">{props.projectRoot ?? '—'}</span>
@@ -3881,21 +3920,6 @@ function SettingsPanel(props: BarProps): React.ReactElement {
             <span className="__ru_val">{props.configFile}</span>
           </>
         ) : null}
-      </div>
-
-      <div className="__ru_sep" />
-      <div style={{ marginBottom: 6 }}>{runtime.t('settingsDensity')}</div>
-      <div className="__ru_options">
-        {options.map((option) => (
-          <button
-            type="button"
-            key={option.value}
-            className={density === option.value ? '__ru_option __ru_optionOn' : '__ru_option'}
-            onClick={() => choose(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
       </div>
 
       <div className="__ru_sep" />
@@ -3933,12 +3957,6 @@ function SettingsPanel(props: BarProps): React.ReactElement {
           ))}
         </>
       ) : null}
-
-      <div className="__ru_rowActions" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="__ru_btn" onClick={onClosePanel}>
-          {runtime.t('settingsClose')}
-        </button>
-      </div>
     </div>
   );
 }
@@ -3983,24 +4001,6 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
     void load();
   }, [load]);
 
-  /**
-   * 默认密度 = "还没单独选过档位的工作区用哪一档"。
-   *
-   * 写的是 `layout.json` 的顶层 `defaultDensity`（`POST /density` 不带 projectRoot），
-   * 与工作区面板里那个改的是**不同的字段**：那边写 `projects[<项目>].density`。
-   */
-  const chooseDefaultDensity = async (next: ButtonDensity): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    const result = await call('/density', 'POST', { density: next });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.message);
-      return;
-    }
-    await load();
-  };
-
   if (state === null) {
     return (
       <div className="__ru_settings">
@@ -4019,7 +4019,6 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
   }
 
   return renderGlobalSettingsBody(state, runtime, {
-    onChooseDensity: (next) => void chooseDefaultDensity(next),
     busy,
     error,
   });
@@ -4030,50 +4029,27 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
  *
  * 与 `renderRunRows` 同一个理由：离线自测的假 React 只摊平字面树、不展开嵌套
  * 组件，所以正文必须能在没有宿主、没有网络的情况下被直接调用检查。
- * 组件（`GlobalSettingsSection`）只负责取数与写默认密度。
+ * 组件（`GlobalSettingsSection`）只负责取数。
+ *
+ * 「默认按钮密度」这一段删掉了：按钮条不再是横向一排，密度没有意义。
+ * `layout.json` 里的 `density` 字段与宿主 `/density` 路由都还在（老配置读进来
+ * 不报错、别的工具/命令也还能调），只是界面不再暴露这个选项。
  */
 function renderGlobalSettingsBody(
   state: RunDeckState,
   runtime: Runtime,
   options: {
-    onChooseDensity(next: ButtonDensity): void;
     busy: boolean;
     error: string | null;
   },
 ): React.ReactElement {
-  const { onChooseDensity, busy, error } = options;
-  const defaultDensity = state.layout.density ?? 'full';
-  const densityOptions: Array<{ value: ButtonDensity; label: string }> = [
-    { value: 'full', label: runtime.t('densityFull') },
-    { value: 'compact', label: runtime.t('densityCompact') },
-    { value: 'icon', label: runtime.t('densityIcon') },
-  ];
+  const { busy, error } = options;
+  void busy;
   const activeRuns = state.runs.filter((run) => run.status !== 'exited');
   const finishedRuns = state.runs.filter((run) => run.status === 'exited');
 
   return (
     <div className="__ru_settings">
-      <div style={{ marginBottom: 6 }}>{runtime.t('settingsDefaultDensity')}</div>
-      <p className="__ru_popHint" style={{ marginTop: 0 }}>
-        {runtime.t('settingsDefaultDensityHint')}
-      </p>
-      <div className="__ru_options">
-        {densityOptions.map((option) => (
-          <button
-            type="button"
-            key={option.value}
-            className={
-              defaultDensity === option.value ? '__ru_option __ru_optionOn' : '__ru_option'
-            }
-            onClick={() => onChooseDensity(option.value)}
-            disabled={busy}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="__ru_sep" />
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalRuns')}</div>
       {activeRuns.length === 0 && finishedRuns.length === 0 ? (
         <p className="__ru_popHint">{runtime.t('settingsNoRuns')}</p>
@@ -4157,7 +4133,7 @@ function RunDeckMark(props: { size?: number }): React.ReactElement {
 interface HostProps {
   runtime: Runtime;
   ctx: ClientContext;
-  /** 会话级插槽由宿主注入；拿不到就没有焦点项目（按钮条隐藏）。 */
+  /** 会话级插槽由宿主注入；拿不到就没有焦点项目。 */
   sessionId?: string;
 }
 
@@ -4170,97 +4146,25 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
    * 就是没有任何反馈（早先 host 只登记不执行，界面却显示"运行中"）。
    */
   const [lastError, setLastError] = React.useState<string | null>(null);
-  const [panel, setPanel] = React.useState<
-    'none' | 'add' | 'manage' | 'edit' | 'settings' | 'error' | 'overflow' | 'inputs'
-  >('none');
+  const [panel, setPanel] = React.useState<PanelKind>('none');
   /** 填值面板正在为哪条 entry 收集 `${input:…}` 的值（null = 没开着）。 */
   const [inputPrompt, setInputPrompt] = React.useState<{ projectRoot: string; entryId: string } | null>(
     null,
   );
   /** 「编辑」面板正在改哪条（旧 entry id）。 */
   const [editingEntry, setEditingEntry] = React.useState<string | null>(null);
-  /** 输出悬浮卡钉在哪条 entry（null = 没钉；reveal:always 也会自动钉）。 */
-  const [pinnedEntry, setPinnedEntry] = React.useState<string | null>(null);
-  /**
-   * 当前这颗钉是不是 `reveal: "always"` 自动钉的。
-   *
-   * 自动钉的卡跟着那条 run 的生命周期走（长驻进程结束就收，见 `autoPinnedRunEnded`）；
-   * 手动钉的是使用者明确要求"留着"，轮询不会把它收走。
-   */
-  const autoPinnedRef = React.useRef(false);
-  const [density, setDensity] = React.useState<ButtonDensity>('full');
-  /**
-   * 本地刚点下去、还没被 host 确认的密度；null = 没有待确认的改动。
-   *
-   * 这就是"点一下切到完整信息，过几秒自己跳回仅图标"的修法：`/state` 每 2.5 秒
-   * 回来一次，早先无条件用 `layout.density` 覆盖本地，于是刚点的档位被旧值盖回去。
-   * 详见 `densityFromPoll`。
-   *
-   * 带 `projectRoot` 是因为密度**按项目存**：切项目时"待确认"必须跟着作废，
-   * 否则在 A 项目里点的档位会挡住 B 项目轮询回来的真值。
-   */
-  const densityPendingRef = React.useRef<{ projectRoot: string | null; density: ButtonDensity } | null>(
-    null,
-  );
-  /** 输出卡字号（px）：浏览器本地记住，不进 layout.json（那要宿主加路由 + 重启）。 */
+  /** 输出字号（px）：浏览器本地记住，不进 layout.json（那要宿主加路由 + 重启）。 */
   const [outputFont, setOutputFont] = React.useState<number>(() => readStoredOutputFont());
-
   /**
-   * 采纳轮询回来的密度（本地有待确认的改动且 host 还没跟上时保持不动）。
+   * 「跑起来时把这条的输出摊开」的请求（`presentation.reveal: "always"`）。
    *
-   * @param polled host 带回的那个项目的密度
-   * @param projectRoot 这一轮轮询的焦点项目（缺省 = 没有焦点）
+   * 界面那边只认 `seq`：同一条再跑一次也要重新摊开。没有自动钉住/自动收卡这套
+   * 生命周期了——输出现在是条目行下面内联展开的一块，跟着弹层一起关。
    */
-  const applyPolledDensity = React.useCallback(
-    (polled: ButtonDensity | undefined, projectRoot: string | null = null): void => {
-      const pending = densityPendingRef.current;
-      const next = densityFromPoll(
-        polled,
-        pending?.density ?? null,
-        pending?.projectRoot ?? null,
-        projectRoot,
-      );
-      if (next === null) return;
-      densityPendingRef.current = null;
-      setDensity(next);
-    },
-    [],
-  );
+  const [autoReveal, setAutoReveal] = React.useState<AutoReveal | null>(null);
+  const revealSeq = React.useRef(0);
 
-  /**
-   * 改密度：**先本地、再写回 host**，两件事一起做。
-   *
-   * - 只改本地 → 下一轮 2.5 秒的 `/state` 把旧档位带回来，就是"点了一下又自己跳回去"；
-   * - 只写回 host → 要等下一轮轮询才生效，点下去像是没反应。
-   *
-   * 写回时**带上当前项目根目录**：密度按项目存，不带的话这次点击会被写成
-   * "所有项目的缺省档"，而当前项目自己那一格还没写——refresh 之后又被旧值盖回去。
-   *
-   * 写回失败也不弹回本地：这一页里用户点的档位说了算（刷新页面再回到 host 记着的那档），
-   * 失败这件事只留一条诊断，不打断操作。
-   */
-  const commitDensity = React.useCallback(
-    (next: ButtonDensity, projectRoot: string | null): void => {
-      densityPendingRef.current = { projectRoot, density: next };
-      setDensity(next);
-      void (async () => {
-        const result = await call('/density', 'POST', {
-          density: next,
-          ...(projectRoot !== null && projectRoot.length > 0 ? { projectRoot } : {}),
-        });
-        if (!result.ok) {
-          reportKeyed(`density-save-failed:${next}`, 'density-save-failed', {
-            density: next,
-            projectRoot,
-            message: result.message,
-          });
-        }
-      })();
-    },
-    [],
-  );
-
-  /** 改输出卡字号：收敛到可用档位并记住（纯界面偏好，不发请求）。 */
+  /** 改输出字号：收敛到可用档位并记住（纯界面偏好，不发请求）。 */
   const changeOutputFont = React.useCallback((next: number): void => {
     const font = clampOutputFont(next);
     setOutputFont(font);
@@ -4284,8 +4188,6 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       buttons: result.buttons.length,
     });
     // 结果签名一变就再报一行（不同会话、不同项目、不同原因各留一行）。
-    // `emptyBar` 是"条上没有任何可点的东西"——条本身现在**永远会画**（`+`/⚙ 常驻），
-    // 所以不再有"整条隐藏"这回事，日志里也只报"空不空"。
     reportKeyed(
       `state:${sessionId ?? '(no-session)'}|${cwd ?? ''}|${result.focused?.projectRoot ?? ''}|` +
         `${result.focused?.reason ?? ''}|${result.buttons.length}`,
@@ -4297,26 +4199,10 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         focused: result.focused?.projectRoot ?? null,
         reason: result.focused?.reason ?? null,
         buttons: result.buttons.length,
-        // 条永远会画：这里只报告"有没有可点的按钮"。
-        emptyBar: result.buttons.length === 0 && result.focusedEntries.length === 0,
+        // 工具栏入口永远在：这里只报告"有没有可点的条目"。
+        emptyList: result.buttons.length === 0 && result.focusedEntries.length === 0,
       },
     );
-    /**
-     * 自动钉的卡：那条 run 结束后跟着收（手动钉的不动）。
-     *
-     * 用函数式 setState 读当前钉住的条目，避免 `pull` 的 useCallback 依赖里
-     * 再挂一个每秒都变的 `pinnedEntry`（那会让轮询 effect 每渲染一次就重建）。
-     */
-    const settleAutoPin = (next: RunDeckState): void => {
-      setPinnedEntry((current) => {
-        if (current === null || !autoPinnedRef.current) return current;
-        if (!autoPinnedRunEnded(next.runs, next.focused?.projectRoot ?? null, current)) {
-          return current;
-        }
-        autoPinnedRef.current = false;
-        return null;
-      });
-    };
     // 客户端报的 cwd 在 host 侧没解析出项目时，让它现读一次（任意目录都能用）。
     if (cwd !== null && result.focused !== null && result.focused.projectRoot === null) {
       const focus = await call<{ focused: { projectRoot: string | null } }>('/focus', 'POST', { cwd });
@@ -4324,24 +4210,19 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         const again = await pullState(cwd, sessionId ?? null);
         if (again.ok) {
           setState(again);
-          // 密度按项目带回：把这一轮的焦点项目一并交给采纳逻辑（切项目时旧待确认作废）。
-          applyPolledDensity(again.layout.density, again.focused?.projectRoot ?? null);
-          settleAutoPin(again);
           return again;
         }
         return null;
       }
     }
     setState(result);
-    applyPolledDensity(result.layout.density, result.focused?.projectRoot ?? null);
-    settleAutoPin(result);
     return result;
-  }, [ctx, sessionId, applyPolledDensity]);
+  }, [ctx, sessionId]);
 
   /**
    * 轮询。**拿到焦点前用快节奏**：DSH 刚启动的那一两秒里，这个会话还没进
    * host 的内存会话存储（`ctx.sessions.get(id)` 还是 undefined），于是第一次
-   * `/state` 必然解析不出项目——按 2.5s 的常规节奏要等好几秒条才出现，
+   * `/state` 必然解析不出项目——按 2.5s 的常规节奏要等好几秒入口才出现，
    * 看起来就像"又坏了"。所以先 700ms 快速重试，拿到焦点后落回 2.5s。
    */
   React.useEffect(() => {
@@ -4362,8 +4243,6 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         // 第一次拿到焦点时再报一次（阶段名不同，不会被去重），
         // 这样日志能看出"重启后先空、随后恢复"的完整过程。
         report('slot-focused', { focused, buttons: result?.buttons.length ?? 0 });
-        // 画完这一帧再量几何（report 内部按阶段去重，只发一次）。
-        setTimeout(() => reportGeometry(), 150);
       }
       timer = setTimeout(() => void tick(), focused === null ? 700 : 2500);
     };
@@ -4391,14 +4270,12 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     setBusy(null);
     setLastError(result.ok ? null : `${result.message}${result.hint !== undefined ? `（${result.hint}）` : ''}`);
     // `presentation.reveal: "always"`（VS Code 的原义：这条命令跑起来时把它的
-    // 输出亮出来）。run.json 里的承诺由界面兑现：跑起来那一刻**自动钉住**这条的
-    // 悬浮预览卡（小卡、一键拔钉；拔了就回到"悬停才出现"的规矩）。
-    // 记下这是自动钉：长驻进程结束后由轮询把它收走（autoPinnedRunEnded）。
+    // 输出亮出来）。run.json 里的承诺由界面兑现：跑起来那一刻要求弹层摊开这条的输出。
     if (result.ok) {
       const entry = state.focusedEntries.find((candidate) => candidate.id === entryId);
       if (entry?.presentation?.reveal === 'always') {
-        autoPinnedRef.current = true;
-        setPinnedEntry(entryId);
+        revealSeq.current += 1;
+        setAutoReveal({ entry: entryId, seq: revealSeq.current });
       }
     }
     await pull();
@@ -4409,8 +4286,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     onRun: async (projectRoot, entryId) => {
       /**
        * promptString 分流：这条 entry 引用了没有默认值的 `${input:…}` → 先弹填值
-       * 面板，值收齐（onRunWithInputs）才真的跑。setPanel 必须在首个 await 之前
-       * ——溢出菜单的 onClick 在发起调用后立刻 onClosePanel()，同步换面板才不会被盖掉。
+       * 面板，值收齐（onRunWithInputs）才真的跑。
        */
       const entry = state.focusedEntries.find((candidate) => candidate.id === entryId);
       if ((entry?.requiredInputs?.length ?? 0) > 0) {
@@ -4431,10 +4307,10 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
   };
 
   /**
-   * 条与 ⚙ 都只认当前工作区：跨工作区的记录在官方设置页那一条。
+   * 列表与 ⚙ 都只认当前工作区：跨工作区的记录在官方设置页那一条。
    *
    * 降级：宿主还是旧代码（这次改了 host，重启前 `/state` 里没有 `projectRuns`）
-   * 时自己按焦点项目筛一遍，而不是传 `undefined` 进去——那会让整条按钮条崩掉。
+   * 时自己按焦点项目筛一遍，而不是传 `undefined` 进去——那会让整个入口崩掉。
    * 旧宿主上的告警同理（那种版本给的 `warnings` 是全局的，宁可不显示也不显示错的）。
    */
   const focusedRoot = state.focused?.projectRoot ?? null;
@@ -4444,10 +4320,9 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       ? []
       : state.runs.filter((run) => sameProjectPath(run.projectRoot, focusedRoot)));
   return (
-    <FloatingBar
+    <RunDeckLauncher
       buttons={state.buttons}
       runs={projectRuns}
-      density={density}
       runtime={runtime}
       busy={busy}
       actions={actions}
@@ -4457,8 +4332,6 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       editingEntry={editingEntry}
       onClosePanel={() => setPanel('none')}
       lastError={lastError}
-      onOpenOverflow={() => setPanel('overflow')}
-      onSetDensity={(next) => commitDensity(next, state.focused?.projectRoot ?? null)}
       outputFont={outputFont}
       onOutputFont={changeOutputFont}
       onOpenAdd={() => setPanel(panel === 'add' ? 'none' : 'add')}
@@ -4469,16 +4342,11 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       }}
       onOpenSettings={() => setPanel(panel === 'settings' ? 'none' : 'settings')}
       onOpenError={() => setPanel(panel === 'error' ? 'none' : 'error')}
-      pinnedEntry={pinnedEntry}
-      onTogglePin={(entry) => {
-        // 点过图钉之后这颗钉归使用者管：轮询不再自动收（哪怕原来显示的是自动钉）。
-        autoPinnedRef.current = false;
-        setPinnedEntry(pinnedEntry === entry ? null : entry);
-      }}
       entries={state.focusedEntries}
       projectRoot={state.focused?.projectRoot ?? null}
       configFile={state.focused?.configFile}
       warnings={state.projectWarnings ?? []}
+      autoReveal={autoReveal}
       onReorder={async (order) => {
         // 顺序也按项目存：不带 projectRoot 会写成"所有项目"的那份，当前项目不受影响。
         await call('/reorder', 'POST', {
@@ -4542,7 +4410,6 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     />
   );
 }
-
 /* ================================================================== *
  * 插件本体
  * ================================================================== */
@@ -4585,42 +4452,32 @@ const plugin = {
     const runtime: Runtime = { t };
 
     /**
-     * 注册在**会话级**插槽 `conversation.input.dock`——宿主给「输入框卡片上方整宽条目」
-     * 留的那一列。它与「任务列表」（ui-conversation 的 `todo` 条目，order 0）、
-     * 目标（ui-goal，order 10）、队列（ui-conversation 的 `queue` 条目，order 20）
-     * **同列堆叠**：宿主按 order 排版、块间 `--dsh-composer-stack-gap: 6px`，
-     * 宽度由宿主给的那套变量算，互不遮挡。order = **15**：排在任务列表(0)、
-     * 目标(10)之后，队列(20)之前。
+     * 注册在**会话级**插槽 `conversation.input.left`——输入框工具栏左侧那一排
+     * 紧凑控件，「工具」「技能」两个菜单就站在这里（同排 order -100 / -90）。
      *
-     * 为什么是 15 而不是随手一个中间值：这一列里**队列那一行是"贴在输入框上"的**
-     * ——它自己带 `margin:0 auto calc(0px - gap - 3px)`（负底边距，吃掉行距再往卡片
-     * 上沿压 3px）、圆角只有上面两个，宿主明确把它当作卡片的一部分。所以它必须是
-     * 紧邻卡片的那一行，任何别的行都不能插到它与卡片之间。我们自己则是一组
-     * "针对输入框的动作"（在这个工作区里能跑什么），性质最接近队列，因此紧挨着它、
-     * 排在这一列的下半段；而任务列表/目标是"智能体在做什么"的状态读出，排在更上面。
+     * 为什么是这里（换过四次，结论记在这）：
+     *   1. 自量 DOM 浮在输入框上沿——选择器一变就歪；
+     *   2. `conversation.input.overlay`——卡片内 `height:0; position:absolute` 的锚点，
+     *      条只能浮在卡片上沿，正好压在「任务列表」上；
+     *   3. `conversation.input.dock`——宿主给「输入框上方整宽一行」的位置，所以它
+     *      永远是一条横向按钮栏，按钮多了要降档、再多了进 ⋯（"按钮密度"就是那时的事）；
+     *   4. **现在**：一个工具栏按钮 + 点开向上弹一层，条目在弹层里**竖排一行一个**。
+     *      密度/溢出都没有意义了，所以整个选项一并删掉。
      *
-     * 为什么从 `conversation.input.overlay` 迁过来：overlay 是卡片内
-     * `height:0; position:absolute; inset:0 0 auto` 的锚点，条只能绝对定位浮在
-     * 卡片上沿往上 34px 的那条带里——而那条带**正是 dock 各行的位置**，
-     * 于是条会把「任务列表」压在下面。同类东西放在同一个堆叠里，是宿主自己的做法。
+     * order = **-80**：紧跟「工具」(-100)与「技能」(-90)之后，三者连成一组。
      *
-     * 渲染条件：宿主只在 `{session, input}` 都在时才渲染这一列
-     * （`zone !== void 0 && renderSlot("conversation.input.dock", zone)`）。
-     *
-     * ⚠️ 会话 id 仍然必须走注册项的 `inject(sessionId)`——**它不在组件 props 里**。
-     * dock 的 owner props 是 `{session, input}`（`SessionSnapshot` 里**没有** cwd），
-     * 所以会话 id 只有这一条来路。之前直接读 `raw.sessionId` 导致 sessionId 恒为
-     * undefined → /state 既没 cwd 也没 sessionId → focused=null、buttons=[] →
-     * 整条永远不渲染。同列的官方条目（todo/goal/queue）都是用 `inject` 拿会话的。
+     * ⚠️ 会话 id 这次**直接在 props 里**：这个插槽的 standardProps 里有 `sessionId`
+     * （由声明它的「输入框工具栏」那条入口递给每条 occupant），与 dock 不同——
+     * dock 的 owner props 只有 `{session, input}`，那里才需要 `inject`。
      */
-    slots.inject('conversation.input.dock', () =>
+    slots.inject('conversation.input.left', () =>
       slots.register(
         {
-          name: 'conversation.input.dock',
-          id: `${NS}-bar`,
-          order: 15,
-          label: () => t('add'),
-          inject: (sessionId) => ({ sessionId }),
+          name: 'conversation.input.left',
+          id: `${NS}-launcher`,
+          order: -80,
+          locale: NS,
+          label: () => t('settingsNav'),
         },
         (raw) =>
           React.createElement(FloatingBarHost, {
@@ -4681,8 +4538,9 @@ export default Object.assign(plugin, {
     COMPACT_MAX_CHARS,
     CSS,
     ErrorPanel,
-    FloatingBar,
     FloatingBarHost,
+    RunDeckLauncher,
+    SHEET_WIDTH,
     InputPromptPanel,
     ManagePanel,
     OUTPUT_CARD_BASE_HEIGHT,

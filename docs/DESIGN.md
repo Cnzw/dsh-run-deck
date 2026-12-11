@@ -94,7 +94,7 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 ## 4. 落点
 
 - 项目里：`.dsh/run-deck/run.json`（**不是** `.vscode/`）。旧位置 `.dsh/run.json` 仍兼容读并告警。
-- 插件里：机器本地的个人覆盖（按钮布局、分组、图标、显隐、密度）在
+- 插件里：机器本地的个人覆盖（顺序、显隐、图标、分组）在
   `<pluginDataDir>/layout.json`，**不进仓库**。
 
 分工：run.json 是「这个项目有什么」，本地覆盖是「我怎么看它」。本地覆盖**只影响展示**，
@@ -102,55 +102,84 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 
 ## 5. UI 布局与视觉
 
-### 为什么在 `conversation.input.dock`，而不是 `conversation.input.overlay`
+### 5.1 形态：输入框工具栏里的一个入口（换过四代）
 
-`overlay` 是卡片内 `height:0; position:absolute; inset:0 0 auto` 的锚点，挂进去只能用
-绝对定位浮在卡片上沿往上 34px 那条带里——而那条带**正是 dock 各行的位置**，会把「任务列表」
-压在下面。同类东西放进同一个堆叠里，是宿主自己对这一列的做法。
+| 代 | 位置 | 为什么不用了 |
+| --- | --- | --- |
+| 1 | 自己量 DOM 浮在输入框上沿 | 靠 `data-composer-card` 之类选择器，宿主改一次就歪 |
+| 2 | `conversation.input.overlay` | 卡片内 `height:0; position:absolute` 的锚点，条只能浮在卡片上沿，正好压住「任务列表」 |
+| 3 | `conversation.input.dock` | 宿主给「输入框上方整宽一行」的位置，所以它永远是一条横向按钮栏：按钮多了要降档（完整/紧凑/仅图标），再多了进 `⋯` 溢出菜单 |
+| 4 | **`conversation.input.left`** | 还是横向的工具栏按钮，所以密度/溢出都没有意义了；点开向上弹一层，条目**竖排一行一个** |
 
-### 同列对齐（逐值照抄「任务列表」）
+第四代跟「工具」「技能」两个菜单并排：同一个插槽（会话级 list），`id: dsh-run-deck-launcher`，
+**order -80**，紧跟工具（-100）与技能（-90）。触发钮与那两个同款：高 28、字号 13、内边距
+`0 5px`、间距 4、`--dsw-radius-sm` 圆角，展开时底色 `--dsw-alias-interactive-bg-hover`。
 
-注册进 `conversation.input.dock`（会话级 list，`id: dsh-run-deck-bar`，**order 15**）。
-宿主 `ank0OG_composerStack` 是 `flex column; gap:6px`，按 order 排出
-`todo(0) → goal(10) → 本插件(15) → queue(20) → 输入框卡片`。
+**会话 id 这次直接在 props 里。** 这个插槽的 standardProps 里有 `sessionId`（由声明它的
+「输入框工具栏」入口递给每条 occupant）；dock 的 owner props 只有 `{session, input}`，那里才
+需要注册项的 `inject`。两种都试过之后才确认：同一个 `renderSlot`，插槽不同，来路不同。
 
-尺寸逐字照抄任务列表那一条（`IJkQnq_root`）：`width: 100% - 2×side-clearance - 4×dock-inset`、
-`max-width: card-max-width - 4×dock-inset`、`flex:none; margin:0 auto`。**不做 DOM 测量**。
+### 5.2 弹层：固定层挂到 body
 
-为什么是 15：队列那一行是"贴在输入框上"的（负底边距 + 只有上面两个圆角），必须紧邻卡片；
-我们是一组"针对输入框的动作"，性质最接近队列，排在它旁边；任务列表/目标是状态读出，排更上。
+输入框卡片会把固定定位的浮层裁掉（`contain`/`transform` 祖先下 `fixed` 还会变成相对祖先定位），
+所以弹层 portal 到 `document.body`，`position:fixed; z-index:1000`。与「工具/技能」弹层同一做法。
 
-实测对照（`client ping: geometry`，最满状态）：
+位置每个打开周期量一次，跟随 resize / scroll（rAF 节流）重算：
 
-| 量 | 任务列表 | 本插件的条 | |
+| 量 | 算法 | 为什么 |
+| --- | --- | --- |
+| `left` | `clamp(触发钮 left, 8, 视口宽 - 弹层宽 - 8)` | 弹层宽 400（视口更窄时按视口收） |
+| `bottom` | `innerHeight - 触发钮 top + 8` | 弹层底边贴在触发钮上方 8px |
+| `maxHeight` | `max(160, min(520, innerHeight * 0.72, 触发钮 top - 16))` | 新会话输入框居中时上方空间很小，按实际剩余空间封顶，而不是只按视口 |
+
+关闭有三条路：点弹层外、按 Esc、点右上 `✕`。`✕` 关整层；面板态另有左上 `‹` 返回列表。
+
+### 5.3 条目行（竖排）
+
+一行一个条目，从左到右：
+
+- 图标 + 状态点的圆角按钮：没在跑 = 跑，在跑 = 停（这一行的主操作）
+- 名称 + 下一行命令行（`command + args`，等宽、单行省略）
+- 状态文字（启动中 / 运行中 / 就绪 / 停止中 / 已退出 / 未运行过）
+- 「输出」钮：**这条有 run 记录才出现**，点开在行下摊出一块控制台
+
+输出块复用原来的 ANSI 上色（`ansiSpans`）与字号步进（`A− / 当前字号 / A+`，9–18px）。
+字号仍记在浏览器本地（`dsh-run-deck.outputFont.v1`）——纯界面偏好，宿主没有这个字段。
+
+清单里 `presentation.reveal: "always"` 的条目跑起来时，界面**打开弹层并摊开这条输出**
+（`autoReveal: { entry, seq }`，`seq` 保证同一条再跑一次也会重新摊开）。悬停浮卡、📌 图钉、
+「自动钉住的长驻卡进程结束后自动收」这一整套生命周期随之删掉：输出已经是列表里的一块，
+跟着弹层一起关。
+
+### 5.4 面板：同一个弹层里的另一屏
+
+`☰` 管理 / `＋` 新建 / `⚙` 设置 / `⚠ 启动失败` / 填值面板 / 编辑面板都渲染在同一个弹层里，
+替换列表那一屏。头部统一：
+
+- 左上 `‹` 返回列表（只在面板态出现）
+- 中间是这一屏自己的标题（管理启动项 / 新建启动项 / 编辑启动项 / 运行配置 / 启动失败的原因 / 这次运行要填值）
+- 右上 `✕` 关闭整层
+
+各面板**不再自己画 `<h4>`、也不在底部放「关闭 / 知道了 / 取消」**：一屏只有一个关闭出口。
+底部只留表单自己的主动作（创建并钉到按钮条 / 保存 / 填好跑 / 全部告警）。这条是实测反馈：
+关闭按钮在底部、说明文字套着描边框（看着像输入框）都会被当成"哪里不对"。
+
+说明/空状态文字一律纯文字（无边框无底色）：`__ru_sheetNote` 给列表空态，`__ru_popNote`
+给面板里的说明。
+
+### 5.5 显示偏好放在哪
+
+| 偏好 | 存哪 | 谁改 | 为什么 |
 | --- | --- | --- | --- |
-| 左边缘 / 宽度 | `636` / `920` | `636` / `920` | ✅ |
-| 圆角 | `16px` | `16px` | ✅ |
-| 底色 | `rgba(67, 69, 74, 0.45)` | 同 | ✅ |
-| 高度 | `36px` | `34px` | ⚠️ 有意：与宿主原生「回到底部」按钮同高 |
+| 按钮声明（顺序 / 显隐 / 图标 / 分组） | `layout.json` 里**该项目那一格**（宿主持有） | `☰` 面板 → `/button`、`/reorder` | 它属于"这个项目的条目怎么排" |
+| 输出字号（9–18px） | 浏览器本地 `dsh-run-deck.outputFont.v1` | 界面直接改，不发请求 | 纯界面偏好，宿主侧没有这个字段；为它加路由要重启 DSH |
 
-面板面用 `--dsw-specific-menu`（半透明）+ 磨砂 + `--dsw-elevation-panel`。
-**不能**用 `--dsw-alias-button-floating-fill`：它与卡片底色 `--dsw-specific-input-major`
-都是 `#2c2c2e`，贴着看就是一个盒子。
+**按钮密度不再暴露。** `layout.json` 的 `density` 与顶层 `defaultDensity`、宿主的 `/density`
+路由**都还在**（老文件照常读入、命令与工具仍可调），只是界面不再出现这个选项：竖排一行一个，
+没有"排不下"的问题。同理，`/density` 的"写回前顶住轮询"（`densityFromPoll`）也留在 host 侧
+代码里，但客户端半边已经不调用。
 
-> 这一列里各行并不等宽（任务列表 920 / 目标 1567 / 队列 936），这是宿主自己的设计。
-> 我们只对齐任务列表那一行。
-
-### 弹层被「回到底部」圆钮压住（层叠上下文，已修）
-
-根因三条字面事实：我们住在 `composerSeat` 里，宿主给 `[data-phase=active] .composerSeat`
-的样式是 `position:sticky; z-index:7`——**sticky + z-index 是一个层叠上下文**；圆钮住在
-`ChatView.module.css` 的 `.toBottomSlot{z-index:8}`，是 seat 的兄弟子树，在父上下文里以 8
-压住整个 seat 子树。所以 `.__ru_pop{z-index:10}` 是"seat 上下文内部的 10"，改成 999 也没用。
-
-修法照抄宿主自己的做法（宿主在同一次冲突里给 `@` 引用菜单用的就是这一招）：弹层打开期间
-把 seat 抬到 9，选择器写成 (0,4,0) 特异性压过宿主那条 (0,3,0)，且只在弹层打开时生效（`:has`）。
-
-护栏（改坏了会红）：`scripts/smoke-client.mjs` 规则在不在、是否只在弹层打开时生效、
-`:has` 权重是否仍严格大于宿主、抬升值是否仍 **> 8**；并**直接读安装包**核对宿主契约
-（seat `z-index:7`、`toBottomSlot{z-index:8}`、`data-composer-seat` 还在）。读不到安装包时跳过。
-
-### 拖动排序：为什么不用原生 `draggable`
+### 5.6 拖动排序：为什么不用原生 `draggable`
 
 原生 HTML5 拖放：浏览器给**拖源元素**（那个 4 个字形的手柄）拍半透明快照当拖影，系统绘制；
 真正的行留在原地只标 `opacity:.5`；顺序只在 `drop` 那刻改，拖动过程中列表一动不动；
@@ -166,117 +195,43 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 护栏：`dropIndexFor` / `previewOffsets` / `restTops` / `moveInOrder` 都是纯函数，在 smoke-client
 里逐值验；另有一条**反向**护栏——客户端包里不许再出现原生拖放（按编译后的对象键查）。
 
-### 显示偏好放在哪，以及为什么密度会被轮询盖掉
-
-两种偏好，两条通道，不能混：
-
-| 偏好 | 存哪 | 谁改 | 为什么 |
-| --- | --- | --- | --- |
-| 按钮密度（完整 / 紧凑 / 仅图标） | `layout.json` 里**该项目那一格**（宿主持有） | ⚙ 面板点钮 → `POST /density`（带 `projectRoot`） | 它是"这个项目的按钮排得下排不下"，宿主本来就持有布局 |
-| 默认按钮密度（没单独选过的工作区用哪一档） | `layout.json` 顶层 `defaultDensity` | **官方设置 → 运行配置** → `POST /density`（不带 `projectRoot`） | 它是全局缺省，不属于任何工作区 |
-| 输出卡字号（9–18px） | 浏览器本地 `dsh-run-deck.outputFont.v1` | 界面直接改，不发请求 | 纯界面偏好，宿主侧没有这个字段；为它加路由要重启 DSH |
-
-#### 两个界面，两种作用域，不能混
+### 5.7 两个界面，两种作用域，不能混
 
 | 界面 | 作用域 | 放什么 |
 | --- | --- | --- |
-| 输入框上方那条 + `+` / `☰` / `⚙` | **当前工作区** | 这个项目的按钮、这个项目的 run 记录与告警、这个项目的密度 |
-| 官方设置 → 运行配置（`settings.section`） | **全局 / 插件级** | 默认密度、跨工作区的 run 记录与告警、诊断（数据目录、配置来源、宿主能力、版本） |
+| 输入框工具栏的入口 + 弹层 | **当前工作区** | 这个项目的条目、这个项目的 run 记录与告警 |
+| 官方设置 → 运行配置（`settings.section`） | **全局 / 插件级** | 跨工作区的 run 记录与告警、诊断（数据目录、配置来源、宿主能力、版本） |
 
 全局页**不列工作区清单**：只读、点不动，而跨工作区的运行记录已经带着项目胶囊，
-"这个工作区里有什么"由 ⚙ 回答，侧边栏本来就列着工作区。一列再列只是占位。
+"这个工作区里有什么"由入口弹层回答，侧边栏本来就列着工作区。一列再列只是占位。
 
 早先只有 `⚙` 一个面板，却同时塞进了三种作用域（工作区 / 全部工作区 / 插件级），
 于是"某个开关管到哪一层"没人说得清。现在按作用域拆开，并且**切分放在宿主**：
 `/state` 一次给两份——`runs` / `warnings` 是全量（全局页用），`projectRuns` /
-`projectWarnings` 只含焦点项目（⚙ 用）。前端拿到就没有"忘了筛"的余地。
+`projectWarnings` 只含焦点项目（入口弹层用）。前端拿到就没有"忘了筛"的余地。
 
 告警因此要带归属：`manager.recordWarning(message, projectRoot?)`，插件级故障
 （数据目录写不进去、读工作区列表失败）不带项目，永远不进工作区面板。
 
-#### 布局必须按项目分，不能平铺成一份
-
-条上永远只显示**当前焦点项目**的按钮，而不同项目的条目数量差别很大（本机实测：一个
-项目 1 条、另一个 8 条）。"紧凑还是完整"天然属于项目：条目多的项目要紧凑、条目少的
-项目要完整。早先把 `density` 和 `buttons` 平铺在文件顶层，于是：
-
-- 在 A 项目里切到"仅图标"，切到 B 项目**还是仅图标**——一个配置管所有工作区，而不同
-  工作区的按钮数量根本不一样；
-- `buttons` 按 entry id 索引，不同项目里难免有同名 id（`port`、`mode`），在一个项目里
-  收起按钮，另一个项目里那颗也跟着消失。
-
-现在 `layout.json` 分三层：
+`layout.json` 仍然按项目分（不同项目的条目数量差别很大，同名 entry id 也难免重复）：
 
 ```jsonc
 {
   "version": 2,
-  "defaultDensity": "full",           // 没单独选过的项目用这一档
+  "defaultDensity": "full",           // 保留字段：界面不再用，老文件照常读
   "projects": {
-    "D:/a/jin":    { "density": "compact", "buttons": { "jin/web": { "pinned": false } } },
-    "D:/a/ceola":  { "density": "icon",    "buttons": { "mode": { "icon": "eye" } } }
+    "D:/a/jin":    { "buttons": { "jin/web": { "pinned": true } } },
+    "D:/a/ceola":  { "buttons": { "mode": { "icon": "eye" } } }
   }
 }
 ```
 
-- **读**走 `layoutFor(file, projectRoot)`：项目那一格优先，逐字段回落 `*` 桶，密度回落
-  `defaultDensity`。字段级合并而不是整条替换，是为了迁移期不出怪事（`*` 桶里"收起"的
-  条目，在项目里改了图标，合起来应当仍是收起）。
-- **写**走 `ownLayoutOf`（只拿项目自己那份，不合并）再写回：在合并视图上改会把 `*` 桶的
-  内容复制进项目分组，之后清理 `*` 就影响不到它了。
-- **键**是项目根目录（`normalizeRoot` 之后，比较时大小写与 `/`、`\` 不敏感）：Windows 上
-  同一个目录可能以 `D:\a\b` 与 `d:/a/b` 两种拼法出现，写的是哪一种不该决定设置生效不生效。
-- **旧文件**（v1 平铺 `{ buttons, density }`，没有 `projects` 键）读进来不丢设置：顶层密度
-  变 `defaultDensity`，顶层按钮覆盖进 `*` 桶——对所有项目生效，与升级前的观感一致。
-- `getLayout(projectRoot)` 返回的是**合并后**的那份，`/state` 就返回焦点项目合并后的结果。
-
-密度的同步有个实测过的坑：条左侧那颗循环钮早先**只改本地 state**、没写回宿主，而每 2.5 秒
-一轮的 `/state` 都会带回旧档位并直接 `setDensity(它)`。结果是"从仅图标切到完整信息，过几秒
-自己变回仅图标"，看着像全自动。现在点钮先改本地、同时写回 `/density`，并且**在宿主确认之前
-不让轮询覆盖本地**（`densityFromPoll`）：只有本地没有待确认的档位，或宿主带回的值与本地一致时
-才采纳轮询值。写回失败时本地档位保持到刷新页面为止。
-
-待确认的那一档**带项目**：切到别的项目时它就作废。少了这个维度，在 A 里点的档位会一直挡住
-B 的轮询值，B 就顶着 A 的档位不动。
-
-`⚙` 面板里选密度走同一条路，所以点下去立刻高亮，不再等下一轮轮询。
-
-### 三档密度只改内容区：不动字、不动图标，也不动固定钮
-
-密度原本由"胶囊的尺寸"整体表达，于是紧凑档连字号一起降到 12px、图标跟着缩。效果是同一批
-可运行项目在完整档与仅图标档是 13px、切到紧凑档就变形——用户在档位之间来回看时，读到的
-是"文字和图标忽大忽小"，而不是"排得更紧"。
-
-第二个问题出在作用域：密度规则早先写成 `.__ru_bar[data-density=…] .__ru_btn`，选择的是"条里
-的**所有**胶囊"，于是左侧模式钮与右侧 `☰` / `+` / `⚙` 一起被缩到 22px、内边距 6px，连条自身
-的 padding/gap 也跟着档位改。这三个是**控件**，不属于"这个项目的按钮怎么排"，一换模式就变大
-变小、还左右横移，看着就像坏了。
-
-现在分工写死：
-
-| 由密度决定（只作用在 `.__ru_grow` 里） | 三档固定 |
-| --- | --- |
-| 项目按钮的高度（26/22/26px）、内边距、间距、名字截断（8 字）、仅图标档的方形内边距 | 字号 `--ru-btn-font`（13px）、图标框 `--ru-btn-icon`（16×16）、条的 34px 高与 padding/gap、左侧模式钮与右侧三个固定钮 |
-
-图标单独套一层 16×16 的居中框（`.__ru_btnIcon`）：图标本身是 emoji / 字形，宽度各不相同，
-直接内联会让同一档里每颗胶囊的图标忽宽忽窄，按钮宽度也跟着跳。
-
-仅图标档没有文字，26px 高的胶囊若保留 9px 横向内边距就成了横向扁条；这一档把内边距收到
-5px，静止时 16+5+5 = 26 → 正圆，与另外两档同高。判定走 `data-icon-only`（由"这一档有没有
-文字"算出来），不靠密度名写字面量。
-
-护栏（都在 smoke-client）：一条检查读 CSS，要求紧凑档胶囊规则**不出现 `font-size`**、字号与
-图标尺寸只在 `.__ru_bar` 上定义一次；第二条要求**每条密度规则的选择器都含 `.__ru_grow`、都不
-提 `.__ru_tail`**、且条自身的内边距不随密度变；第三条按三档各渲染一次，确认每颗项目按钮的
-图标都套着 `__ru_btnIcon`、只有仅图标档标 `data-icon-only="true"`。
-
-运行时的自证：`reportGeometry()` 往宿主日志打 `client ping: geometry`，`density` 段里除了
-内容胶囊的 `chipHeight`/`chipFont`/`chipIcon`，还有 `control`（右侧固定钮的高度/左内边距）与
-`bar`（条的内边距/列间距）。切换档位时前三个应当只在高度上变化，后两个必须**一个字都不变**——
-这比截图对比更可靠。
-
-字号走 CSS 自定义属性：卡根节点写 `--ru-out-font` 与 `--ru-out-scale`，输出区的
-`font-size`/`line-height`、卡的 `width`/`max-height` 全部由它们算。**缩放比而不是写死尺寸**是
-刻意的：只放大字会让同样大的窗口只能显示更少的行，等于把输出挤出去。
+- **读**走 `layoutFor(file, projectRoot)`：项目那一格优先，逐字段回落 `*` 桶。字段级合并而不是
+  整条替换，是为了迁移期不出怪事。
+- **写**走 `ownLayoutOf`（只拿项目自己那份，不合并）再写回。
+- **键**是项目根目录（`normalizeRoot` 之后，大小写与 `/`、`\` 不敏感）。
+- **旧文件**（v1 平铺 `{ buttons, density }`）读进来不丢设置：顶层密度变 `defaultDensity`，
+  顶层按钮覆盖进 `*` 桶。
 
 ## 6. 焦点工作区怎么解析
 
@@ -285,17 +240,18 @@ B 的轮询值，B 就顶着 A 的档位不动。
 `session.cwd === workspace.path`）。链路：
 
 ```
-宿主把当前会话 id 交给插槽 → 注册项的 inject(sessionId)
+宿主把当前会话 id 交给插槽（`conversation.input.left` 的 standardProps 里直接有 `sessionId`）
       ↓  GET /dsh-run-deck/api/state?sessionId=…
 host 解析 cwd：ctx.sessions.get(id).header.cwd
             →（内存里没有这条会话时）sessionController.list/inspect 的会话目录
       ↓  现读这个目录的 .dsh/run-deck/run.json
-浮动条整组换成这个工作区的按钮
+工具栏入口换成这个工作区的条目
 ```
 
-**会话 id 只有 `inject(sessionId)` 这一条来路**——`renderSlot` 渲染的组件 props 里没有
-`sessionId`，直接读 `props.sessionId` 恒为 `undefined`，于是 `/state` 返回 `focused: null`，
-整条隐藏。同一插槽的官方占用者都走 `inject`。
+**会话 id 这次直接在 props 里**：`conversation.input.left` 的 standardProps 含 `sessionId`，
+注册项拿到的 `raw.sessionId` 就是当前会话。早先挂在 `conversation.input.dock` 时不是这样——
+那个插槽的 owner props 只有 `{session, input}`，只能走 `inject(sessionId)`。同一套 `renderSlot`、
+不同插槽、不同来路，实测确认过。
 
 浏览器侧的 `sessions` 服务**没有** `get(id)` / `list()`，所以 cwd 只能在 host 半边解析。
 host 侧按可靠性排了三级：
@@ -315,14 +271,13 @@ host 侧按可靠性排了三级：
 | 日志（host 侧） | 说明 |
 | --- | --- |
 | `服务可用性：workspaceRegistry=… sessions=… sessionController=… subprocess=…` | 插件启动时必打一行。`MISSING` = **那一刻**这个服务还不在作用域里，不是"点按钮时也没有" |
-| `cwd 解析：会话 … → <目录>（来源：…）` | 每会话一行。解析不出来会写 `没解析出工作目录（…）→ 浮动条整条隐藏` |
+| `cwd 解析：会话 … → <目录>（来源：…）` | 每会话一行。解析不出来会写 `没解析出工作目录（…）→ 入口不显示条目` |
 | `清单变了，已重读：<路径>（N 条）` | 按 `mtime` 判断，改了 run.json 之后自动重读 |
 | `onReady 接力：<label>` | 写了 `onReady` 才有：点一个按钮却跑起来两条 |
 | `跑 … → PTY 已开（cmd.exe /d /s /c …）` | 起了一条 run。ConPTY 上拿不到真 pid 时**不写 pid** |
 | `client ping: client-loaded` | 浏览器确实执行到 client half 的 `apply()` |
 | `client ping: slot-rendered {…}` | 插槽确实渲染了组件，带回 `sessionId` / `buttons` 数量 |
 | `client ping: state-changed {…}` | 按结果签名去重：换会话、焦点变化、按钮数变化各一行 |
-| `client ping: geometry {…}` | 真实几何 + 主题令牌 + 层叠实测 |
 | `client ping: drag-start / drag-end` | 拖动排序的实测行高、位移 `dy`、上下界 |
 
 三行的读法：没有第 1 行 = host 半边没加载；有 1 无 2 = 包没被浏览器取到；有 2 无 3 =
@@ -337,9 +292,9 @@ host 侧按可靠性排了三级：
   一退出真正的服务就**重新挂父**，事后再按树快照去杀会漏。对策：每 800ms 调
   `handle.inspectActivity()`，把后代并进 `trackedDescendants`，`terminate()` 靠这份**一路攒下来**的记录。
 
-两个已踩过的坑（都能从 `geometry` 一眼看出）：`injectStyles()` 早先"有同名 style 就 return"，
-于是 HMR 换了 bundle 还用旧样式（现在每次覆写 `textContent`）；`--dsh-composer-*` 声明在会话面板
-内部，从 `documentElement` 上读全是空串，要从自己的元素上读。
+两个历史教训（与当前界面形态无关，但改代码时仍适用）：`injectStyles()` 早先"有同名 style 就
+return"，于是 HMR 换了 bundle 还用旧样式（现在每次覆写 `textContent`）；`--dsh-composer-*`
+声明在会话面板内部，从 `documentElement` 上读全是空串，要从自己的元素上读。
 
 ## 8. 安全边界
 
@@ -427,7 +382,7 @@ npm run compat     # 比对宿主接口表面与 dsh-baseline.json
 | 脚本 | 守的是什么 |
 | --- | --- |
 | `scripts/smoke.mjs` | host 半边：清单元数据、变量展开、就绪判定推进、执行通道、新建/编辑校验 |
-| `scripts/smoke-client.mjs` | client 半边：用假 React 渲染真组件，验交互与包内容（含上面的层叠护栏） |
+| `scripts/smoke-client.mjs` | client 半边：用假 React 渲染真组件，验交互与包内容（入口/弹层/面板结构护栏） |
 | `scripts/check-pack.mjs` | 发布形态：构建产物齐、`files[]` 对、不能有本地路径垃圾 |
 | `scripts/check-registration.mjs` | 宿主挂载契约：`name` 与包名对应、`cordis.patch.yml` 的行 id 一致 |
 | `scripts/compat-probe.mjs` | 宿主升级后接口表面是否还在（见 `dsh-plugin-compat` 技能） |
@@ -485,7 +440,7 @@ compat 探针的已知盲点：它按 `node_modules/@deepseek-ai/<pkg>/lib/*.js`
 src/
 ├── host.ts           # Cordis 插件入口：name / inject / Config / apply
 ├── host-config.ts    # 插件配置归一化（plugin-config / settings / config.json 三级）
-├── manager.ts        # 业务核心：清单加载、焦点项目、run 登记、就绪判定推进、浮动条视图
+├── manager.ts        # 业务核心：清单加载、焦点项目、run 登记、就绪判定推进、入口列表视图
 ├── projects.ts       # run.json 读取、注释剥离、字段收敛、变量展开、根目录归一化
 ├── config.ts         # 单条 entry 的收敛 + ${…} 展开 + id 派生
 ├── exec.ts           # 执行通道探测（终端路线）+ 就绪 pattern 匹配

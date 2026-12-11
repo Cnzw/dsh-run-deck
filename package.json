@@ -1,7 +1,7 @@
 {
   "name": "@aeroscis/dsh-run-deck",
   "version": "0.1.6",
-  "description": "Run configuration for DeepSeek Harness: run, stop and rerun the entries a project declares in .dsh/run-deck/run.json, from a pinnable floating row above the message composer. The vocabulary is VS Code tasks.json. 运行配置：按项目 .dsh/run-deck/run.json 里声明的条目跑 / 停 / 重跑，附可钉住的浮动按钮。",
+  "description": "Run configuration for DeepSeek Harness: a toolbar entry beside Tools and Skills opens a vertical list of the launch entries a project declares in .dsh/run-deck/run.json — run, stop, and read the output inline. The vocabulary is VS Code tasks.json. 运行配置：输入框工具栏里的入口（与工具/技能并排），点开是竖排的启动条目，按项目 .dsh/run-deck/run.json 里声明的条目跑 / 停 / 看输出；字段沿用 VS Code 的 tasks.json。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
