@@ -161,7 +161,7 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 - 右上 `✕` 关闭整层
 
 各面板**不再自己画 `<h4>`、也不在底部放「关闭 / 知道了 / 取消」**：一屏只有一个关闭出口。
-底部只留表单自己的主动作（创建并钉到按钮条 / 保存 / 填好跑 / 全部告警）。这条是实测反馈：
+底部只留表单自己的主动作（创建并显示在列表里 / 保存 / 填好跑 / 全部告警）。这条是实测反馈：
 关闭按钮在底部、说明文字套着描边框（看着像输入框）都会被当成"哪里不对"。
 
 说明/空状态文字一律纯文字（无边框无底色）：`__ru_sheetNote` 给列表空态，`__ru_popNote`
@@ -327,7 +327,7 @@ host half spawn 的进程**绕过 agent 的 pwsh 沙箱**，所以：
   （`ensureProject`），不要求它先在会话 cwd / 已注册工作区里被扫描到。
 
 > **快捷键没有做**：DSH 0.2.0-rc 线里没有 keybinding / keymap 服务可注册（运行时包的
-> `lib/types/*.d.ts` 查过）。可达入口是浮动条 + 命令 + 工具。
+> `lib/types/*.d.ts` 查过）。可达入口是工具栏入口 + 命令 + 工具。
 
 ## 9. HTTP 接口
 
@@ -454,7 +454,7 @@ src/
 ├── sessions.ts       # 会话 → cwd 的三级解析
 ├── store.ts          # layout.json（机器本地个人覆盖）
 ├── types.ts          # host/client 共享类型（零运行时依赖）
-├── client.tsx        # 浮动条 + `+` 面板 + `⚙` 面板 + 诊断
+├── client.tsx        # 入口列表 + 弹层面板 + 诊断
 ├── index.ts          # 包入口（重导出 host half）
 └── dsh.d.ts          # DSH 接口的最小环境声明
 ```

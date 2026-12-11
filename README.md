@@ -48,7 +48,7 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 
 插件用到的宿主能力缺失时逐项降级，**任何一种缺失都不会让插件加载失败**：
 
-- 没有执行通道（`subprocess`）时浮动条照常显示，⚙ 面板与「设置 → 运行配置」都会明确写
+- 没有执行通道（`subprocess`）时入口照常显示，⚙ 面板与「设置 → 运行配置」都会明确写
   「宿主没有可用的执行通道」，而不是让你点了没反应
 - 配置存放在 0.1.x 用 `settings`、0.2.0 起用 `configEditor`，两者都没有时退回
   `<pluginDataDir>/config.json`
@@ -79,14 +79,14 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 ### 改了清单会自动生效
 
 改了 `.dsh/run-deck/run.json`，界面在 2.5 秒内自己更新，不用重启，也不用手动刷新。
-清单被删掉或写坏时也一样会重读：按钮条隐藏，⚙ 面板里出现告警，而不是留着上一次的按钮。
+清单被删掉或写坏时也一样会重读：入口不显示条目，⚙ 面板里出现告警，而不是留着上一次的按钮。
 
 ### 面板
 
 **`☰` 管理面板** —— 列出全部条目，每行右侧四件事：
 
 - 拖动 `⋮⋮` 手柄上下调按钮顺序（只影响你自己，写在本机 `layout.json`）
-- 「钉到按钮条 / 从按钮条收起」：只改这颗按钮在不在条上，条目本身保留
+- 「钉到列表 / 从列表收起」：只改这条在不在列表里，条目本身保留
 - 「编辑」：打开编辑面板，预填这条任务在清单里原样的字段（变量不展开、工作目录保持相对），
   改完原位替换 `run.json` 里那条，注释和排版保留
 - 「删除」：真的从 `tasks[]` 里移除，连带清掉 `buttons[]` 里指向它的声明。需要再点一次确认
@@ -184,7 +184,7 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 | `tasks[].group` | `none` | `build` / `test` / `none` |
 | `tasks[].runOptions.runOn` | —— | 只认 `"folderOpen"`：宿主启动后自动跑这一条。其它值忽略并告警 |
 | `tasks[].onReady` | —— | 就绪后接另一个条目的 `id`，不接受命令 |
-| `buttons[]` | —— | 钉到按钮条：`entry` + `icon` + `group` + `label` + `order` |
+| `buttons[]` | —— | 钉到列表：`entry` + `icon` + `group` + `label` + `order` |
 
 变量只支持三个：`${input:id}`、`${workspaceFolder}`、`${env:NAME}`。未知变量原样留下，
 让人看得出这里本该有值。
